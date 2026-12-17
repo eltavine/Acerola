@@ -1,12 +1,14 @@
 // LLVM owns the destination module. Only the contents of a fully validated
 // candidate may replace it. Keep the destination address and context stable.
 #include "amice_ffi.h"
+#include <llvm/ADT/DenseMap.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/GlobalAlias.h>
 #include <llvm/IR/GlobalIFunc.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Metadata.h>
 #include <map>
+#include <memory>
 #include <tuple>
 
 namespace {
@@ -15,6 +17,22 @@ char *diagnostic(const std::string &text) {
     if (!buf) std::abort();
     std::memcpy(buf, text.c_str(), text.size() + 1);
     return buf;
+}
+
+bool sameInlineAsm(const llvm::Module &a, const llvm::Module &b) {
+#if LLVM_VERSION_MAJOR >= 23
+    // GlobalAsmFragment has no equality operator. Both text and per-fragment
+    // CPU / feature properties must survive a transaction in their original order.
+    const auto lhs = a.getModuleInlineAsm();
+    const auto rhs = b.getModuleInlineAsm();
+    if (lhs.size() != rhs.size()) return false;
+    for (size_t i = 0; i < lhs.size(); ++i) {
+        if (lhs[i].Asm != rhs[i].Asm || !lhs[i].hasSameProperties(rhs[i])) return false;
+    }
+    return true;
+#else
+    return a.getModuleInlineAsm() == b.getModuleInlineAsm();
+#endif
 }
 
 bool sameABI(const llvm::Function &a, const llvm::Function &b) {
@@ -63,6 +81,41 @@ Mismatches mismatches(const llvm::Module &module) {
 } // namespace
 
 extern "C" {
+llvm::Module *amice_module_clone_candidate(llvm::Module &source) {
+    std::unique_ptr<llvm::Module> copy(llvm::unwrap(LLVMCloneModule(llvm::wrap(&source))));
+    if (!copy) return nullptr;
+#if LLVM_VERSION_MAJOR < 21
+    // LLVM 18-20 clone global initializers before the function bodies. A
+    // blockaddress can consequently pair a cloned function with a source
+    // block. Deleting the source would replace that constant with address 1.
+    // CloneModule preserves function and block order. Fix the constants
+    // before a pass can reorder blocks or inspect the cloned globals.
+    auto original = source.begin();
+    for (auto &fn : *copy) {
+        if (original == source.end() || original->getName() != fn.getName()) return nullptr;
+        std::vector<llvm::BlockAddress *> stale;
+        for (auto *user : fn.users()) {
+            auto *address = llvm::dyn_cast<llvm::BlockAddress>(user);
+            if (address && address->getBasicBlock()->getParent() == &*original)
+                stale.push_back(address);
+        }
+        if (!stale.empty()) {
+            if (original->size() != fn.size()) return nullptr;
+            llvm::DenseMap<const llvm::BasicBlock *, llvm::BasicBlock *> blocks;
+            auto old = original->begin();
+            for (auto &block : fn) blocks[&*old++] = &block;
+            for (auto *address : stale) {
+                auto *block = blocks.lookup(address->getBasicBlock());
+                address->replaceAllUsesWith(llvm::BlockAddress::get(&fn, block));
+                address->destroyConstant();
+            }
+        }
+        ++original;
+    }
+#endif
+    return copy.release();
+}
+
 void amice_module_emit_error(const llvm::Module &m, const char *message, size_t size) {
     m.getContext().emitError(llvm::StringRef(message, size));
 }
@@ -73,7 +126,7 @@ char *amice_module_check_candidate(const llvm::Module &original, const llvm::Mod
     if (&original.getContext() != &candidate.getContext() || !candidate.isMaterialized() ||
         original.getTargetTriple() != candidate.getTargetTriple() ||
         original.getDataLayoutStr() != candidate.getDataLayoutStr() ||
-        original.getModuleInlineAsm() != candidate.getModuleInlineAsm() ||
+        !sameInlineAsm(original, candidate) ||
         original.getModuleIdentifier() != candidate.getModuleIdentifier() ||
         original.getSourceFileName() != candidate.getSourceFileName())
         return diagnostic("module identity, target or inline assembly changed");

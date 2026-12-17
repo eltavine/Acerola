@@ -8,6 +8,11 @@ use inkwell::values::{AsValueRef, FunctionValue, GlobalValue};
 
 pub trait ModuleExt<'ctx> {
     fn emit_error(&self, message: &str);
+    /// Clone a verified, fully materialized module including its block addresses.
+    ///
+    /// # Safety
+    /// The source must be fully materialized and pass LLVM verification.
+    unsafe fn clone_candidate(&self) -> Option<Module<'ctx>>;
     fn is_materialized(&self) -> bool;
     fn check_candidate(&self, candidate: &Module<'ctx>) -> Result<(), String>;
     /// Replace this module's IR while retaining its host-owned address.
@@ -38,6 +43,12 @@ impl<'ctx> ModuleExt<'ctx> for Module<'ctx> {
     fn emit_error(&self, message: &str) {
         // SAFETY: LLVM consumes the borrowed bytes during the diagnostic call.
         unsafe { ffi::amice_module_emit_error(self.as_mut_ptr(), message.as_ptr(), message.len()) };
+    }
+
+    unsafe fn clone_candidate(&self) -> Option<Module<'ctx>> {
+        // SAFETY: the caller guarantees a valid source. LLVM transfers the new module to us.
+        let ptr = unsafe { ffi::amice_module_clone_candidate(self.as_mut_ptr()) };
+        (!ptr.is_null()).then(|| unsafe { Module::new(ptr) })
     }
 
     fn is_materialized(&self) -> bool {

@@ -17,6 +17,12 @@ fn main() {
     build.compile("amice-plugin-cpp");
 
     amice_build_support::emit_llvm_link(&probe);
+    // When this crate itself is the test binary, GNU ld can discard the
+    // earlier -lLLVM under --as-needed before it encounters Inkwell's rlib.
+    // A trailing link argument is local to this crate, not its consumers.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg=-lLLVM");
+    }
 
     println!("cargo:rerun-if-changed=cpp");
 }

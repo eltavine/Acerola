@@ -24,7 +24,7 @@ jobs:
           - ["19", "19-1", "191", "r28c", "r530567e"]
           - ["21", "21-1", "211", "r29", "r563880c"]
           - ["21", "21-1", "211", "r30", "r574158c"]
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       BUILD_OUTPUT_PATH: target/release

@@ -14,13 +14,9 @@ fn stage<'ctx>(
     original
         .verify()
         .map_err(|e| anyhow::anyhow!("invalid input IR: {e}"))?;
-    // Inkwell's Clone verifies again and panics on failure. The input is already checked.
-    // SAFETY: the fully materialized source is live, and LLVM transfers ownership of the clone.
-    let mut candidate = unsafe {
-        let ptr = amice_plugin::inkwell::llvm_sys::core::LLVMCloneModule(original.as_mut_ptr());
-        ensure!(!ptr.is_null(), "LLVMCloneModule failed");
-        Module::new(ptr)
-    };
+    // SAFETY: both preconditions were checked above.
+    let mut candidate =
+        unsafe { original.clone_candidate() }.context("could not clone the module and its block addresses")?;
     if matches!(
         transform(&mut candidate).context("transformation failed")?,
         PreservedAnalyses::All

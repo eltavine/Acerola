@@ -216,12 +216,14 @@ fn repeated_replacement_keeps_blockaddresses_and_module_roots() {
         &ctx,
         r#"
 @addr = global ptr blockaddress(@foo, %done)
+@table = constant [2 x ptr] [ptr blockaddress(@foo, %next), ptr blockaddress(@foo, %done)]
 @llvm.used = appending global [1 x ptr] [ptr @foo], section "llvm.metadata"
 @llvm.compiler.used = appending global [1 x ptr] [ptr @addr], section "llvm.metadata"
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 101, ptr @foo, ptr null }]
 @dispatch = ifunc void (), ptr @resolver
 define internal ptr @resolver() { ret ptr @foo }
-define void @foo() { br label %done
+define void @foo() { br label %next
+next: br label %done
 done: ret void }
 "#,
     );
@@ -233,6 +235,7 @@ done: ret void }
         let text = m.print_to_string().to_string();
         for marker in [
             "blockaddress(@foo, %done)",
+            "[ptr blockaddress(@foo, %next), ptr blockaddress(@foo, %done)]",
             "@llvm.used",
             "@llvm.compiler.used",
             "@llvm.global_ctors",
@@ -274,4 +277,21 @@ fn range_constraints_do_not_produce_spurious_counterexamples() {
         "define i8 @f(i8 range(i8 0, 2) %x) { %v = and i8 %x, 1 ret i8 %v }",
     );
     assert_eq!(integer::compare(&original, &candidate).unwrap().unsupported, 1);
+}
+
+#[test]
+fn module_assembly_must_survive_the_transaction() {
+    let ctx = Context::create();
+    let original = parse(&ctx, r#"module asm ".byte 1""#);
+    let same = stage("asm", &original, |_| Ok(PreservedAnalyses::None))
+        .unwrap()
+        .unwrap();
+    original.check_candidate(&same).unwrap();
+    let changed = parse(&ctx, r#"module asm ".byte 2""#);
+    assert!(
+        original
+            .check_candidate(&changed)
+            .unwrap_err()
+            .contains("inline assembly")
+    );
 }

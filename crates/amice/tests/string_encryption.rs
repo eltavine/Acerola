@@ -568,9 +568,66 @@ fn lazy_stack_copies_stay_in_their_frame() {
             );
         }
         let local = body("local_only");
+        // Clang 23 can retain the numeric address even for noescape. A stack
+        // copy is only valid when no component of the pointer is captured.
+        if local.contains("captures(address)") {
+            assert!(
+                local.contains("dec_flag_") && !local.contains("string_container"),
+                "{local}"
+            );
+        } else {
+            assert!(
+                local.contains("string_container") && !local.contains("dec_flag_"),
+                "{local}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "llvm23-1")]
+#[test]
+fn explicit_no_capture_allows_stack_copies() {
+    use common::{detect_llvm_config, llvm_tool_path, output_dir, output_with_watchdog_ref, plugin_path};
+    use std::process::Command;
+
+    ensure_plugin_built();
+    let dir = output_dir().join("lazy-captures");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("no-capture.ll");
+    std::fs::write(
+        &input,
+        r#"
+@.str = private unnamed_addr constant [11 x i8] c"local data\00", align 1
+declare i32 @inspect(ptr captures(none))
+define i32 @local_only() {
+  %v = call i32 @inspect(ptr captures(none) @.str)
+  ret i32 %v
+}
+"#,
+    )
+    .unwrap();
+    let opt = detect_llvm_config().map_or_else(|| "opt".into(), |c| llvm_tool_path(&c.prefix, "opt"));
+    for algorithm in ["xor", "simd_xor"] {
+        let mut cmd = Command::new(&opt);
+        ObfuscationConfig {
+            string_algorithm: Some(algorithm.into()),
+            string_only_llvm_string: Some(false),
+            string_inline_decrypt_fn: Some(false),
+            ..string_config_lazy_xor_stack()
+        }
+        .apply_to_command(&mut cmd);
+        cmd.env_remove("AMICE_CONFIG_PATH")
+            .env("AMICE_PASS_ORDER", "StringEncryption")
+            .arg(format!("--load-pass-plugin={}", plugin_path().display()))
+            .args(["-passes=default<O0>", "-verify-each", "-S", "-o", "-"])
+            .arg(&input);
+        let output = output_with_watchdog_ref(&mut cmd);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let ir = String::from_utf8(output.stdout).unwrap();
+        let body = ir.split_once("@local_only(").unwrap().1.split_once("\n}").unwrap().0;
         assert!(
-            local.contains("string_container") && !local.contains("dec_flag_"),
-            "{local}"
+            body.contains("string_container") && !body.contains("dec_flag_"),
+            "{body}"
         );
     }
 }

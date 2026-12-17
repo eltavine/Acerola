@@ -29,7 +29,7 @@ if (( LLVM > 18 )); then
 fi
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends "llvm-$LLVM" "llvm-$LLVM-dev" \
-  "clang-$LLVM" "lld-$LLVM" "libpolly-$LLVM-dev" libtinfo6
+  "clang-$LLVM" "lld-$LLVM" "libpolly-$LLVM-dev" "libclang-rt-$LLVM-dev" libtinfo6
 prefix="/usr/lib/llvm-$LLVM"
 [[ "$("$prefix/bin/llvm-config" --version)" == "$LLVM".* ]]
 if [[ ! -e "$prefix/lib/libLLVM.so" ]]; then
