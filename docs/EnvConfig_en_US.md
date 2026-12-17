@@ -18,7 +18,7 @@ Note: this policy only covers Rust panics inside a pass. LLVM verifier failures 
 
 | Pass | Environment Variable | C/C++ | Rust | ObjC | Description |
 |:---|:---|:---:|:---:|:---:|:---|
-| String Encryption | `AMICE_STRING_ENCRYPTION` | ✅ | ✅ | ⏳ | String encryption with `xor` / `simd_xor`, lazy/global decryption, stack/heap allocation options, covers wide-character (UTF-16/UTF-32/wchar_t) literals |
+| String Encryption | `AMICE_STRING_ENCRYPTION` | ✅ | ✅ | ⏳ | String encryption with `xor` / `simd_xor`, lazy/global decryption, stack copies or in-place writes, covers wide-character (UTF-16/UTF-32/wchar_t) literals |
 | Indirect Call | `AMICE_INDIRECT_CALL` | ✅ | ✅ | ❌ | Rewrites direct calls into table/index based indirect calls |
 | Indirect Branch | `AMICE_INDIRECT_BRANCH` | ✅ | ✅ | ❌ | Rewrites branches into `indirectbr`; supports dummy blocks, table shuffling, index encryption, and other flags |
 | Split Basic Block | `AMICE_SPLIT_BASIC_BLOCK` | ✅ | ✅ | ❌ | Splits basic blocks according to configuration |
@@ -60,11 +60,13 @@ Source code: `crates/amice/src/aotu/string_encryption`
 |------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------|
 | AMICE_STRING_ENCRYPTION                  | Enable string encryption:<br/>- `true` — enabled<br/>- `false` — disabled                                                                                                                                                                             | false   |
 | AMICE_STRING_ALGORITHM                   | String encryption algorithm:<br/>- `xor` — XOR encryption<br/>- `simd_xor` — (beta) SIMD-based XOR encryption                                                                                                                                         | xor     |
-| AMICE_STRING_DECRYPT_TIMING              | String decryption timing:<br/>- `global` — decrypt all protected strings at global initialization during program startup<br/>- `lazy` — decrypt on-demand before first use (then cache)<br/>Note: Stack-allocated strings do not support this config! | lazy    |
-| AMICE_STRING_STACK_ALLOC                 | (beta) Memory allocation for decrypted strings:<br/>- `true` — allocate on stack<br/>- `false` — allocate on heap<br/>Note: Stack allocation only supports `lazy` timing!                                                                             | false   |
+| AMICE_STRING_DECRYPT_TIMING | `global` decrypts at startup. `lazy` decrypts before use and falls back to startup for a whole field when a use cannot be instrumented. | lazy |
+| AMICE_STRING_STACK_ALLOC | `false` decrypts in place. `true` requests stack copies (`lazy` only) for constant arrays used exclusively by direct loads or non-capturing arguments of non-tail calls. Other uses force in-place decryption for the whole string. | false |
 | AMICE_STRING_INLINE_DECRYPT_FN           | Inline decrypt function:<br/>- `true` — inline<br/>- `false` — don't inline                                                                                                                                                                           | false   |
 | AMICE_STRING_ONLY_DOT_STRING             | Only process strings in `.str` section:<br/>- `true` — only encrypt `.str` strings<br/>- `false` — may encrypt char[] global variables in llvm::Module, possibly causing crashes                                                                      | true    |
 | AMICE_STRING_ALLOW_NON_ENTRY_STACK_ALLOC | Allow stack allocation in non-entry blocks (stack decryption mode):<br/>- `true` — allow (many LLVM optimization passes assume all alloca are in entry block)<br/>- `false` — recommended                                                             | false   |
+
+For lazy in-place decryption, `xor` and `simd_xor` share one atomic state per string field. One thread decrypts and publishes completion. Other readers wait for completion and subsequent reads only check the state. Reentering the same decryption from a signal handler is unsupported. Thread-local data gets a thread-local flag and is skipped when per-use decryption is unavailable. Discardable `linkonce_odr unnamed_addr` constants become module-local copies. Other coalescible definitions are left unchanged.
 
 > **Note for Rust**: 
 > ```bash

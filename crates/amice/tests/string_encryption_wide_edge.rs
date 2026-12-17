@@ -108,10 +108,6 @@ fn test_edge_mixed_width_global_xor_plaintext_absent() {
 #[test]
 fn test_edge_mixed_width_global_simd_xor_plaintext_absent() {
     ensure_plugin_built();
-    // NOTE: O0 on purpose. simd_xor's global-mode decrypt ctor is statically
-    // evaluated away by O2's GlobalOpt (see the #[ignore]d regression below),
-    // a PRE-EXISTING issue that also affects plain i8 strings and is unrelated
-    // to PR #94. At O0 simd_xor does encrypt i8 + i16 + i32 as expected.
     let result = CppCompileBuilder::new(
         fixture_path(EDGE, "mixed_width.c", Language::C),
         "edge_mixed_global_simd",
@@ -132,33 +128,34 @@ fn test_edge_mixed_width_global_simd_xor_plaintext_absent() {
     check_mixed_width_output(&result.run().stdout_lines());
 }
 
-/// Pre-existing weakness, NOT introduced by PR #94 and NOT specific to wide
-/// strings: with `simd_xor` + `global` timing at `-O2`, the decrypt constructor
-/// is statically evaluated and removed by GlobalOpt, leaving the *plaintext*
-/// back in the binary. Reproduces on master for a plain i8 string. `xor`
-/// survives O2 (its ctor is not folded away). Tracked here so a future fix to
-/// simd_xor flips this test green; ignored so it does not gate the PR.
+/// An indirect reference forces the startup constructor even in lazy mode.
 #[test]
-#[ignore = "pre-existing simd_xor+global+O2 refold; unrelated to PR #94"]
-fn test_known_issue_simd_xor_global_o2_refolds_plaintext() {
+fn test_simd_xor_startup_and_lazy_fallback_at_o2() {
     ensure_plugin_built();
-    let secret = b"SIMD_O2_BUG_MARKER";
-    let result = CppCompileBuilder::new(fixture_path(EDGE, "narrow_only.c", Language::C), "edge_narrow_simd_o2")
-        .config(edge_config("global", "simd_xor", false))
-        .optimization("O2")
+    for timing in ["global", "lazy"] {
+        let build = CppCompileBuilder::new(
+            fixture_path(EDGE, "narrow_only.c", Language::C),
+            &format!("edge_narrow_simd_{timing}_o2"),
+        )
+        .config(edge_config(timing, "simd_xor", false))
+        .optimization("O2");
+        let result = if timing == "lazy" {
+            build.arg("-DINDIRECT_LITERAL")
+        } else {
+            build
+        }
         .compile();
-    result.assert_success();
-    let bin = read_binary(&result);
-    assert!(
-        !contains(&bin, secret),
-        "simd_xor+global+O2 left i8 plaintext (pre-existing bug)"
-    );
-    assert_eq!(result.run().stdout_lines(), vec!["SIMD_O2_BUG_MARKER".to_string()]);
+        result.assert_success();
+        assert!(
+            !contains(&read_binary(&result), b"SIMD_O2_BUG_MARKER"),
+            "{timing} restored plaintext"
+        );
+        let run = result.run();
+        run.assert_success();
+        assert_eq!(run.stdout_lines(), vec!["SIMD_O2_BUG_MARKER".to_string()]);
+    }
 }
 
-/// Control for the above: `xor` + `global` + O2 DOES keep the i8 string
-/// encrypted (its decrypt ctor survives O2). This passing while the simd_xor
-/// variant fails localizes the weakness to simd_xor's ctor emission.
 #[test]
 fn test_edge_narrow_only_global_xor_o2_plaintext_absent() {
     ensure_plugin_built();

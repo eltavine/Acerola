@@ -2,7 +2,7 @@
 // LLVMIsConstantString 只认 [N x i8] 数组，UTF-16 / UTF-32 / wchar_t 字面量
 // 之前会被 StringEncryption 直接跳过，保持明文。
 #include <stdio.h>
-#include <uchar.h>
+#include "wide_types.h"
 #include <stddef.h>
 
 int main(void)

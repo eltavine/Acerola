@@ -2,7 +2,7 @@
 // encrypted initializer contains an embedded null. The byte-length decryptor
 // must not stop early. Also covers 0xFFFF and a lone surrogate.
 #include <stdio.h>
-#include <uchar.h>
+#include "../wide_types.h"
 
 static const char16_t edge[] = {0x0041, 0xAAAA, 0xFFFF, 0xD800, 0x4F60, 0};
 

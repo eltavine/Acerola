@@ -16,7 +16,7 @@
 //   master: narrow/mixed first field corrupted (pre-existing bug)
 //   PR #94: wide/mixed ALSO corrupted (wide detection extends the bug)
 #include <stdio.h>
-#include <uchar.h>
+#include "wide_types.h"
 #include <stddef.h>
 
 struct TwoWide {

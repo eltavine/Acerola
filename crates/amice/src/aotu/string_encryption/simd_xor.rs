@@ -1,25 +1,19 @@
-use crate::aotu::string_encryption::{
-    EncryptedGlobalValue, InsertPointCollection, STACK_ALLOC_THRESHOLD, StringEncryptionAlgo, alloc_stack_string,
-    array_as_const_string_bytes, collect_insert_points, global_has_unsupported_user, is_const_string_array,
-    rebuild_const_string, use_user_supported,
+use super::{
+    EncryptedGlobalValue, StringEncryptionAlgo, array_as_const_string_bytes, global_has_unsupported_user,
+    is_const_string_array, lazy, rebuild_const_string,
 };
 use crate::config::{StringDecryptTiming as DecryptTiming, StringEncryptionConfig};
 use amice_llvm::const_array;
-use amice_llvm::inkwell2::{BasicBlockExt, BuilderExt, LLVMValueRefExt, ModuleExt};
+use amice_llvm::inkwell2::{BuilderExt, ModuleExt};
 use amice_llvm::ptr_type;
 use amice_plugin::inkwell;
-use amice_plugin::inkwell::AtomicOrdering;
+use amice_plugin::inkwell::AddressSpace;
 use amice_plugin::inkwell::attributes::{Attribute, AttributeLoc};
-use amice_plugin::inkwell::llvm_sys::comdat::LLVMSetComdat;
 use amice_plugin::inkwell::module::{Linkage, Module};
-use amice_plugin::inkwell::values::{
-    AsValueRef, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, InstructionOpcode,
-};
-use amice_plugin::inkwell::{AddressSpace, GlobalVisibility};
-use anyhow::anyhow;
-use log::{Level, debug, error, log_enabled, warn};
+use amice_plugin::inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue};
+use anyhow::{Context, anyhow};
+use log::debug;
 use rand::Rng;
-use std::ptr::null_mut;
 
 #[derive(Default)]
 pub(super) struct SimdXorAlgo {
@@ -39,12 +33,10 @@ impl StringEncryptionAlgo for SimdXorAlgo {
 
 fn do_handle<'a>(cfg: &StringEncryptionConfig, module: &mut Module<'a>, key: &[u8; 32]) -> anyhow::Result<()> {
     let ctx = module.get_context();
-    let i32_ty = ctx.i32_type();
     let i8_ty = ctx.i8_type();
     let vector256 = i8_ty.array_type(32);
 
     let is_lazy_mode = matches!(cfg.timing, DecryptTiming::Lazy);
-    let is_global_mode = matches!(cfg.timing, DecryptTiming::Global);
 
     let global_key = module.add_global(vector256, Some(AddressSpace::default()), "");
     let array_values = key.map(|c| i8_ty.const_int(c as u64, false));
@@ -146,89 +138,10 @@ fn do_handle<'a>(cfg: &StringEncryptionConfig, module: &mut Module<'a>, key: &[u
                 encoded_str[i] = c ^ key[i % key.len()];
             }
 
-            let unique_name = global.get_name().to_str().map_or_else(
-                |_| format!("ref_{:x}", global.as_value_ref() as usize),
-                |s| s.to_string(),
-            );
-
-            Some((unique_name, global, stru, field_idx, encoded_str, elem_size))
+            Some((global, stru, field_idx, encoded_str, elem_size))
         })
-        .map(|(unique_name, global, stru, field_idx, encoded_str, elem_size)| {
-            let string_len = encoded_str.len() as u32;
-            let mut should_use_stack = cfg.stack_alloc && string_len <= STACK_ALLOC_THRESHOLD;
-
-            // Warn if stack allocation is requested but string is too large
-            if cfg.stack_alloc && string_len > STACK_ALLOC_THRESHOLD {
-                warn!(
-                    "(strenc) string '{}' ({}B) exceeds 4KB limit for stack allocation, using global timing instead",
-                    unique_name, string_len
-                );
-            }
-
-            let mut users = Vec::new();
-
-            if !is_global_mode && (is_lazy_mode) {
-                let mut use_opt = global.get_first_use();
-                while let Some(u) = use_opt {
-                    use_opt = u.get_next_use();
-
-                    // MSVC 按类型 catch 会让 RTTI typeinfo 全局的使用者变成 catchpad
-                    // （token 类型），inkwell 的 AnyValueEnum 不支持该类别，get_user()
-                    // 会直接 panic（issue #99）。这类使用退回全局构造回退。
-                    if !use_user_supported(&u) {
-                        users.clear();
-                        should_use_stack = false;
-                        break;
-                    }
-
-                    let mut temp_user = Vec::new();
-                    let collection = collect_insert_points(global, u.get_user(), &mut temp_user);
-                    if collection == InsertPointCollection::RequiresGlobalFallback || temp_user.is_empty() {
-                        // 保证非直接引用的解密下降正常运行，需要清空
-                        users.clear();
-                        should_use_stack = false;
-                        break;
-                    }
-
-                    // 检查是否有PHI节点引用此字符串
-                    // PHI节点的操作数必须在前驱块中定义，无法使用栈分配模式，必须降级到回写模式
-                    for (value_ref, _) in &temp_user {
-                        let inst = value_ref.into_instruction_value();
-                        if inst.get_opcode() == InstructionOpcode::Phi {
-                            debug!(
-                                "(strenc) string '{}' is referenced by PHI node, disabling stack allocation",
-                                unique_name
-                            );
-                            should_use_stack = false;
-                            break;
-                        }
-                    }
-
-                    users.append(&mut temp_user);
-                }
-
-                if users.is_empty() {
-                    // 找不到调用点的字符串
-                    should_use_stack = false;
-                }
-            }
-
-            // 当需要回写解密的时候，一个flag是必须的，虽然我没有办法保证线程安全（这也许是一个todo
-            // 什么时候是回写解密？是懒加载开启且不是在栈上解密的情况下！
-            // 全局函数解密不需要flag，省去这个步骤
-            let flag = if is_lazy_mode && !should_use_stack {
-                let flag = module.add_global(i32_ty, None, &format!("dec_flag_{unique_name}"));
-                flag.set_initializer(&i32_ty.const_int(0, false));
-                flag.set_linkage(Linkage::Internal);
-                Some(flag)
-            } else {
-                None
-            };
-
-            // 判断是不是C like的基于ArrayValue的字符串
-            // 如果为false就是Rust/C++ NTTP的string, 这个时候一个结构体里面可能出现多个字符串
-            // 需要struct gep回去结构体底下指向字符串的指针，而不是指向结构体的头
-            let mut is_array_string = true;
+        .filter_map(|(global, stru, field_idx, encoded_str, elem_size)| {
+            let string = EncryptedGlobalValue::new(global, encoded_str.len() as u32, field_idx, is_lazy_mode)?;
             if let Some(stru) = stru {
                 // Rust-like strings or C++ NTTP string
                 // 多字段结构体：每个可加密字段独立经过这个闭包。重建必须基于
@@ -242,49 +155,19 @@ fn do_handle<'a>(cfg: &StringEncryptionConfig, module: &mut Module<'a>, key: &[u
                     .unwrap_or_else(|| stru.get_fields().collect());
                 let new_const = rebuild_const_string(ctx, elem_size, &encoded_str);
                 if let Some(field_idx) = field_idx {
-                    is_array_string = false;
                     values[field_idx as usize] = BasicValueEnum::ArrayValue(new_const);
                 } else {
                     values[0] = BasicValueEnum::ArrayValue(new_const);
                 }
                 let stru = stru.get_type().const_named_struct(values.as_slice());
                 global.set_initializer(&stru);
-
-                let current_linkage = global.get_linkage();
-                if matches!(
-                    current_linkage,
-                    Linkage::LinkOnceAny | Linkage::LinkOnceODR | Linkage::WeakAny | Linkage::WeakODR
-                ) {
-                    global.set_linkage(Linkage::Internal);
-                    // 清空 comdat 必须走 LLVM-C：inkwell 的 Comdat::new(null_mut())
-                    // 是 UB，直接 SIGILL（issue #99 复现链的一环）
-                    unsafe { LLVMSetComdat(global.as_value_ref(), std::ptr::null_mut()) };
-                    global.set_visibility(GlobalVisibility::Default);
-                }
             } else {
                 // C-like strings
                 let new_const = rebuild_const_string(ctx, elem_size, &encoded_str);
                 global.set_initializer(&new_const);
             }
 
-            // 如果有flag的话 ===> 回写模式，字符串不能是一个常量
-            if !flag.is_none() || is_global_mode {
-                global.set_constant(false);
-            }
-
-            if is_array_string {
-                EncryptedGlobalValue::new_array_string(global, string_len, flag, should_use_stack, users)
-            } else {
-                EncryptedGlobalValue::new_struct_string(
-                    global,
-                    string_len,
-                    flag,
-                    should_use_stack,
-                    users,
-                    stru,
-                    field_idx,
-                )
-            }
+            Some(string)
         })
         .collect();
 
@@ -293,179 +176,43 @@ fn do_handle<'a>(cfg: &StringEncryptionConfig, module: &mut Module<'a>, key: &[u
         &format!("simd_xor_cipher_{}", rand::random::<u32>()),
         is_lazy_mode,
         cfg.inline_decrypt,
-        cfg.stack_alloc,
     )?;
 
-    match cfg.timing {
-        DecryptTiming::Lazy => {
-            // 按解密方法分隔字符串
-            let mut stack_strings = Vec::new();
-            let mut write_back_strings = Vec::new();
-
-            for string_value in &string_global_values {
-                if string_value.use_stack_alloc {
-                    stack_strings.push(*string_value);
-                } else {
-                    write_back_strings.push(*string_value);
-                    string_value.global.set_constant(false);
-                }
-            }
-
-            if !stack_strings.is_empty() {
-                emit_decrypt_before_inst(
-                    module,
-                    stack_strings,
-                    decrypt_fn,
-                    true,
-                    cfg.allow_non_entry_stack_alloc,
-                    global_key,
-                )?;
-            }
-            if !write_back_strings.is_empty() {
-                emit_decrypt_before_inst(module, write_back_strings, decrypt_fn, false, false, global_key)?;
-            }
-        },
-        DecryptTiming::Global => {
-            emit_global_string_decryptor_ctor(module, &string_global_values, decrypt_fn, global_key)?
-        },
+    if string_global_values.iter().any(|string| !string.users.is_empty()) {
+        // Lazy calls introduce memory accesses and synchronization in callers.
+        module.invalidate_memory_attrs_for_volatile();
     }
-
-    for x in string_global_values {
-        x.free();
-    }
-
-    Ok(())
-}
-
-fn emit_decrypt_before_inst<'a>(
-    module: &mut Module<'a>,
-    strings: Vec<EncryptedGlobalValue<'a>>,
-    decrypt_fn: FunctionValue<'a>,
-    stack_alloc: bool,
-    allow_non_entry_stack_alloc: bool,
-    global_key: GlobalValue,
-) -> anyhow::Result<()> {
-    let ctx = module.get_context();
-    let i32_ty = ctx.i32_type();
-    let i32_ptr = ptr_type!(ctx, i32_type);
-
-    let mut undirectly_use_strings = Vec::new();
-    for string in strings {
-        assert_eq!(stack_alloc, string.use_stack_alloc);
-        if !stack_alloc {
-            string.global.set_constant(false);
-        }
-
-        let builder = ctx.create_builder();
-        let user_slice = string.user_slice();
-
-        if !user_slice.is_empty() {
-            for (inst, op_index) in user_slice {
-                // 如果指令是PHI节点，需要在基本块的第一个非PHI指令位置插入解密代码
-                // PHI节点必须在基本块开头，不能在PHI节点前插入任何非PHI指令
-                let insert_point = if inst.get_opcode() == InstructionOpcode::Phi {
-                    if let Some(parent_bb) = inst.get_parent() {
-                        parent_bb.get_first_insertion_pt()
-                    } else {
-                        error!("(strenc) PHI instruction has no parent block: {inst:?}");
-                        *inst
-                    }
-                } else {
-                    *inst
-                };
-
-                builder.position_before(&insert_point);
-
-                let ptr = if string.is_array_string() {
-                    // 如果是c风格的基于ArrayValue的字符串，那么全局常量本身就是这个字符串
-                    string.global.as_pointer_value()
-                } else {
-                    assert!(string.is_struct_string());
-                    let Some(struct_value) = &string.struct_value else {
-                        panic!("string.struct_value must be Some(StructValue)");
-                    };
-                    let Some(field_idx) = string.field_index else {
-                        panic!("string.field_index must be Some(u32)");
-                    };
-                    let global_ptr = string.global.as_pointer_value();
-                    let value_type = string.global.get_value_type().into_struct_type();
-
-                    if log_enabled!(Level::Debug) {
-                        debug!(
-                            "StructString found, type = {:?}, value = {:?}, idx = {}",
-                            value_type, struct_value, field_idx
-                        );
-                    }
-
-                    // 生成 GEP: getelementptr inbounds %struct..., ptr @global, i32 0, i32 field_idx
-                    builder.build_struct_gep2(value_type, global_ptr, field_idx, "field_gep")?
-                };
-                let len_val = i32_ty.const_int(string.str_len as u64, false);
-
-                if stack_alloc
-                    && let Ok(container) = alloc_stack_string(module, string, allow_non_entry_stack_alloc, inst)
-                {
-                    string.flag.map(|flag| unsafe { flag.delete() }); // 不用当然要删除！
-                    let flag_ptr = i32_ptr.const_null();
-                    let dst = container;
-                    let global_key = global_key.as_pointer_value();
-                    builder.build_call(
-                        decrypt_fn,
-                        &[
-                            ptr.into(),
-                            dst.into(),
-                            len_val.into(),
-                            global_key.into(),
-                            flag_ptr.into(),
-                        ],
-                        "",
-                    )?;
-
-                    if !inst.set_operand(*op_index, dst) {
-                        error!("(strenc) failed to set operand: {inst:?}");
-                    }
-                } else {
-                    // 回写模式，需要保证字符串非常量
-                    string.global.set_constant(false);
-                    let flag_ptr = string.flag.unwrap_or_else(|| {
-                        let value = module.add_global(i32_ty, None, ".amice_tmp_dec_flag");
-                        value.set_linkage(Linkage::Private);
-                        value.set_initializer(&i32_ty.const_zero());
-                        value
-                    });
-                    let flag_ptr = flag_ptr.as_pointer_value();
-                    let global_key = global_key.as_pointer_value();
-
-                    builder.build_call(
-                        decrypt_fn,
-                        &[
-                            ptr.into(),
-                            ptr.into(),
-                            len_val.into(),
-                            global_key.into(),
-                            flag_ptr.into(),
-                        ],
-                        "",
-                    )?;
-                }
-            }
+    let mut startup = Vec::new();
+    for string in &string_global_values {
+        if string.users.is_empty() {
+            startup.push(string);
             continue;
         }
-
-        // user_slice完全为空 -> 出现对字符串的非直接引用
-        undirectly_use_strings.push(string);
+        let len = ctx.i32_type().const_int(u64::from(string.str_len), false);
+        string.emit_lazy(module, cfg, |builder, src, dst, flag| {
+            builder.build_call(
+                decrypt_fn,
+                &[
+                    src.into(),
+                    dst.into(),
+                    len.into(),
+                    global_key.as_pointer_value().into(),
+                    flag.into(),
+                ],
+                "",
+            )?;
+            Ok(())
+        })?;
     }
-
-    if !undirectly_use_strings.is_empty() {
-        emit_global_string_decryptor_ctor(module, &undirectly_use_strings, decrypt_fn, global_key)?;
+    if !startup.is_empty() {
+        emit_global_string_decryptor_ctor(module, &startup, decrypt_fn, global_key)?;
     }
-
     Ok(())
 }
 
 fn emit_global_string_decryptor_ctor<'a>(
     module: &mut Module<'a>,
-    gs: &Vec<EncryptedGlobalValue<'a>>,
+    gs: &[&EncryptedGlobalValue<'a>],
     decrypt_fn: FunctionValue<'a>,
     global_key: GlobalValue,
 ) -> anyhow::Result<()> {
@@ -482,38 +229,13 @@ fn emit_global_string_decryptor_ctor<'a>(
 
     builder.position_at_end(entry);
     for string in gs {
-        let ptr = if string.is_array_string() {
-            // 如果是c风格的基于ArrayValue的字符串，那么全局常量本身就是这个字符串
-            string.global.as_pointer_value()
-        } else {
-            assert!(string.is_struct_string());
-            let Some(struct_value) = &string.struct_value else {
-                panic!("string.struct_value must be Some(StructValue)");
-            };
-            let Some(field_idx) = string.field_index else {
-                panic!("string.field_index must be Some(u32)");
-            };
-            let global_ptr = string.global.as_pointer_value();
-            let value_type = string.global.get_value_type().into_struct_type();
-
-            if log_enabled!(Level::Debug) {
-                debug!(
-                    "StructString found, type = {:?}, value = {:?}, idx = {}",
-                    value_type, struct_value, field_idx
-                );
-            }
-
-            // 生成 GEP: getelementptr inbounds %struct..., ptr @global, i32 0, i32 field_idx
-            builder.build_struct_gep2(value_type, global_ptr, field_idx, "field_gep")?
-        };
-
-        let dst = ptr; // In-place decryption: src == dst
+        let ptr = string.source(&builder)?;
         let len_val = i32_ty.const_int(string.str_len as u64, false);
         let key_ptr = global_key.as_pointer_value();
         let flag_ptr = i32_ptr.const_null(); // No flag for global timing
         builder.build_call(
             decrypt_fn,
-            &[ptr.into(), dst.into(), len_val.into(), key_ptr.into(), flag_ptr.into()],
+            &[ptr.into(), ptr.into(), len_val.into(), key_ptr.into(), flag_ptr.into()],
             "",
         )?;
     }
@@ -531,7 +253,6 @@ fn add_decrypt_function<'a>(
     name: &str,
     has_flag: bool,
     inline_fn: bool,
-    _stack_alloc: bool,
 ) -> anyhow::Result<FunctionValue<'a>> {
     // 密钥总是32字节的！必须是32字节的！
     // void @simd_xor_cipher(i8* src, i8* dst, i32 len, i8* key, i32* flag)
@@ -561,9 +282,6 @@ fn add_decrypt_function<'a>(
     }
 
     let entry = ctx.append_basic_block(decrypt_fn, "entry");
-    let entry_has_flags = ctx.append_basic_block(decrypt_fn, "entry_has_flags");
-    let spin_wait = ctx.append_basic_block(decrypt_fn, "spin_wait");
-    let do_mark_done = ctx.append_basic_block(decrypt_fn, "do_mark_done");
     let main_loop = ctx.append_basic_block(decrypt_fn, "main_loop");
     let key_prepare = ctx.append_basic_block(decrypt_fn, "key_prepare");
     let next = ctx.append_basic_block(decrypt_fn, "next");
@@ -598,78 +316,19 @@ fn add_decrypt_function<'a>(
     let idx = builder.build_alloca(i32_ty, "idx")?;
     builder.build_store(idx, ctx.i32_type().const_zero())?;
 
-    if has_flag {
-        // Check if flag_ptr is NULL (stack allocation case)
-        let flag_is_null = builder.build_int_compare(
-            inkwell::IntPredicate::EQ,
-            flag_ptr,
-            flag_ptr.get_type().const_null(),
-            "flag_is_null",
-        )?;
-        // If flag_ptr is NULL, go directly to decrypt (no synchronization needed)
-        // If flag_ptr is not NULL, go to entry_has_flags for synchronization
-        builder.build_conditional_branch(flag_is_null, key_prepare, entry_has_flags)?;
-
-        builder.position_at_end(entry_has_flags);
-        // Three-state protocol for thread safety:
-        // 0 = not decrypted, 1 = decrypting (in progress), 2 = decrypted (complete)
-        // Try to atomically change flag from 0 to 1 (claim the decryption task)
-        let cmpxchg_result = builder.build_cmpxchg(
-            flag_ptr,
-            i32_ty.const_zero(),        // expected: 0 (not decrypted)
-            i32_ty.const_int(1, false), // new value: 1 (decrypting)
-            AtomicOrdering::AcquireRelease,
-            AtomicOrdering::Acquire,
-        )?;
-        // Extract the success flag (second element of the result struct)
-        let cmpxchg_success = builder
-            .build_extract_value(cmpxchg_result, 1, "cmpxchg_success")?
-            .into_int_value();
-        // If cmpxchg succeeded (we are the winner), proceed to decrypt
-        // If cmpxchg failed (someone else is decrypting or already done), go to spin_wait
-        builder.build_conditional_branch(cmpxchg_success, key_prepare, spin_wait)?;
-
-        // Spin-wait loop: wait until flag becomes 2 (decryption complete)
-        builder.position_at_end(spin_wait);
-        let flag_val = builder.build_load2(i32_ty, flag_ptr, "flag_val")?.into_int_value();
-        // Make the load atomic to ensure we see the latest value
-        if let Some(load_inst) = flag_val.as_instruction_value() {
-            load_inst.set_atomic_ordering(AtomicOrdering::Acquire)?;
-        }
-        let is_complete = builder.build_int_compare(
-            inkwell::IntPredicate::EQ,
-            flag_val,
-            i32_ty.const_int(2, false), // 2 = decrypted (complete)
-            "is_complete",
-        )?;
-        // If complete, exit; otherwise keep spinning
-        builder.build_conditional_branch(is_complete, exit, spin_wait)?;
-
-        // Mark decryption as complete (flag = 2)
-        // This block is only reached after successful decryption when flag_ptr is not NULL
-        builder.position_at_end(do_mark_done);
-        let store_inst = builder.build_store(flag_ptr, i32_ty.const_int(2, false))?;
-        store_inst.set_atomic_ordering(AtomicOrdering::Release)?;
-        builder.build_unconditional_branch(exit)?;
-    } else {
-        builder.build_unconditional_branch(key_prepare)?;
-        // global timing 不使用同步 flag，但这些预建 block 仍属于函数，必须有 terminator。
-        builder.position_at_end(entry_has_flags);
-        builder.build_unconditional_branch(key_prepare)?;
-        builder.position_at_end(spin_wait);
-        builder.build_unconditional_branch(exit)?;
-        builder.position_at_end(do_mark_done);
-        builder.build_unconditional_branch(exit)?;
-    }
+    let finish = lazy::guard(&builder, decrypt_fn, has_flag.then_some(flag_ptr), key_prepare, exit)?;
 
     builder.position_at_end(key_prepare);
     let key_load_inst = builder.build_load2(vector_256, key_ptr, "key_vec")?;
+    key_load_inst
+        .as_instruction_value()
+        .context("expected a key load")?
+        .set_alignment(1)?;
     let key_vec = key_load_inst.into_vector_value();
     builder.build_unconditional_branch(main_loop)?;
 
     // 检查是否还有完整的32字节块
     builder.position_at_end(main_loop);
-    ();
     let index = builder.build_load2(i32_ty, idx, "cur_idx")?.into_int_value();
     let tmp = builder.build_int_add(index, ctx.i32_type().const_int(31, false), "tmp")?;
     let cond = builder.build_int_compare(inkwell::IntPredicate::ULT, tmp, len, "cond")?;
@@ -678,11 +337,11 @@ fn add_decrypt_function<'a>(
     builder.position_at_end(next);
     let src_gep = builder.build_gep2(i8_ty, src_ptr, &[index], "src_gep")?;
     let src_load_inst = builder.build_load2(vector_256, src_gep, "src_vec")?;
-    if let Some(load_inst) = src_load_inst.as_instruction_value() {
-        load_inst
-            .set_alignment(1)
-            .map_err(|e| anyhow!("Failed to set alignment for load instruction: {}", e))?;
-    }
+    // GlobalOpt can otherwise evaluate the startup constructor, including
+    // lazy fields with indirect users. Cover both vector and short inputs.
+    let load = src_load_inst.as_instruction_value().context("expected a vector load")?;
+    load.set_alignment(1)?;
+    load.set_volatile(true)?;
     let src_vec = src_load_inst.into_vector_value();
     let xored_vec = builder.build_xor(src_vec, key_vec, "xored_vec")?;
     let dst_gep = builder.build_gep2(i8_ty, dst_ptr, &[index], "dst_gep")?;
@@ -699,22 +358,7 @@ fn add_decrypt_function<'a>(
     // 查询是否有剩余的字节没有处理
     let index = builder.build_load2(i32_ty, idx, "")?.into_int_value();
     let cond = builder.build_int_compare(inkwell::IntPredicate::ULT, index, len, "cond2")?;
-    // When done decrypting, need to check if we should mark done or exit directly
-    if has_flag {
-        let check_mark_done = ctx.append_basic_block(decrypt_fn, "check_mark_done");
-        builder.build_conditional_branch(cond, rest, check_mark_done)?;
-
-        builder.position_at_end(check_mark_done);
-        let flag_is_null = builder.build_int_compare(
-            inkwell::IntPredicate::EQ,
-            flag_ptr,
-            flag_ptr.get_type().const_null(),
-            "flag_is_null_exit",
-        )?;
-        builder.build_conditional_branch(flag_is_null, exit, do_mark_done)?;
-    } else {
-        builder.build_conditional_branch(cond, rest, exit)?;
-    }
+    builder.build_conditional_branch(cond, rest, finish)?;
 
     builder.position_at_end(rest);
     // 处理剩余的字节
@@ -722,6 +366,9 @@ fn add_decrypt_function<'a>(
 
     let src_gep = builder.build_gep2(i8_ty, src_ptr, &[index], "src_rest_gep")?;
     let ch = builder.build_load2(i8_ty, src_gep, "cur")?.into_int_value();
+    ch.as_instruction_value()
+        .context("expected a byte load")?
+        .set_volatile(true)?;
     let key_index = builder.build_int_signed_rem(index, ctx.i32_type().const_int(32, false), "key_index")?;
     let key_gep = builder.build_gep2(i8_ty, key_ptr, &[key_index], "key_rest_gep")?;
     let key_ch = builder.build_load2(i8_ty, key_gep, "key_cur")?.into_int_value();

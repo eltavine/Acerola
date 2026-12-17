@@ -1,6 +1,6 @@
 // Edge: i8 / i16 / i32 string literals coexisting in one module.
 #include <stdio.h>
-#include <uchar.h>
+#include "../wide_types.h"
 
 int main(void) {
     const char *narrow = "NARROW_i8_secret";

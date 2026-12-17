@@ -1,3 +1,4 @@
+mod lazy;
 mod simd_xor;
 mod xor;
 
@@ -5,8 +6,9 @@ use crate::aotu::string_encryption::simd_xor::SimdXorAlgo;
 use crate::aotu::string_encryption::xor::XorAlgo;
 use crate::config::{Config, StringAlgorithm, StringDecryptTiming, StringEncryptionConfig};
 use crate::pass_registry::{AmicePass, AmicePassFlag};
-use amice_llvm::inkwell2::{BasicBlockExt, FunctionExt, LLVMValueRefExt, VerifyResult};
+use amice_llvm::inkwell2::{BasicBlockExt, BuilderExt, FunctionExt, LLVMValueRefExt, VerifyResult};
 use amice_macro::amice;
+use amice_plugin::inkwell::llvm_sys::comdat::LLVMSetComdat;
 use amice_plugin::inkwell::llvm_sys::core::{
     LLVMConstIntGetZExtValue, LLVMGetAggregateElement, LLVMGetAsString, LLVMGetBasicBlockParent,
     LLVMGetBasicBlockTerminator, LLVMGetFirstBasicBlock, LLVMGetFirstInstruction, LLVMGetInstructionOpcode,
@@ -16,17 +18,16 @@ use amice_plugin::inkwell::llvm_sys::core::{
 };
 use amice_plugin::inkwell::llvm_sys::prelude::{LLVMBasicBlockRef, LLVMValueRef};
 use amice_plugin::inkwell::llvm_sys::{LLVMOpcode, LLVMTypeKind};
-use amice_plugin::inkwell::module::Module;
+use amice_plugin::inkwell::module::{Linkage, Module};
 use amice_plugin::inkwell::values::{
     AnyValueEnum, ArrayValue, AsValueRef, BasicValue, BasicValueUse, GlobalValue, InstructionOpcode, InstructionValue,
-    PointerValue, StructValue,
+    PointerValue,
 };
-use amice_plugin::{LlvmModulePass, ModuleAnalysisManager, PreservedAnalyses, inkwell};
+use amice_plugin::inkwell::{AddressSpace, GlobalVisibility};
+use amice_plugin::{PreservedAnalyses, inkwell};
 use std::collections::HashSet;
-use std::ptr::NonNull;
 
-/// Stack allocation threshold: strings larger than this will use global timing
-/// even when stack allocation is enabled
+/// Larger strings retain their original storage.
 const STACK_ALLOC_THRESHOLD: u32 = 4096; // 4KB
 
 #[amice(
@@ -86,104 +87,114 @@ pub(super) trait StringEncryptionAlgo {
     fn do_string_encrypt(&mut self, cfg: &StringEncryptionConfig, module: &mut Module<'_>) -> anyhow::Result<()>;
 }
 
-#[derive(Copy, Clone)]
-struct EncryptedGlobalValue<'a> {
-    global: GlobalValue<'a>,
+struct EncryptedGlobalValue<'ctx> {
+    global: GlobalValue<'ctx>,
     str_len: u32,
-    flag: Option<GlobalValue<'a>>,
-    #[allow(dead_code)]
-    oneshot: bool,
-    /// Whether this specific string should use stack allocation for decryption
-    /// This can be false even when overall stack_alloc is true, for strings > 4KB
-    use_stack_alloc: bool,
-    users: NonNull<Vec<(InstructionValue<'a>, u32)>>,
-
-    /// Rust Struct String or C++ NTTP String
-    pub struct_value: Option<StructValue<'a>>,
-    pub field_index: Option<u32>,
+    field_index: Option<u32>,
+    users: Vec<(InstructionValue<'ctx>, u32)>,
 }
 
-impl<'a> EncryptedGlobalValue<'a> {
-    pub fn new_array_string(
-        global: GlobalValue<'a>,
-        len: u32,
-        flag: Option<GlobalValue<'a>>,
-        use_stack_alloc: bool,
-        user: Vec<(LLVMValueRef, u32)>,
-    ) -> Self {
-        let user = Box::new(
-            user.iter()
-                .map(|(value_ref, op_num)| (value_ref.into_instruction_value(), *op_num))
-                .collect::<Vec<_>>(),
-        );
-        EncryptedGlobalValue {
-            global,
-            str_len: len,
-            flag,
-            oneshot: false,
-            use_stack_alloc,
-            users: NonNull::new(Box::leak(user)).unwrap(),
-            struct_value: None,
-            field_index: None,
+impl<'ctx> EncryptedGlobalValue<'ctx> {
+    fn new(global: GlobalValue<'ctx>, str_len: u32, field_index: Option<u32>, lazy: bool) -> Option<Self> {
+        // A linker may coalesce ODR data across modules but leave each module's
+        // keys and flags separate. Only localize discardable unnamed literals.
+        let localize = match global.get_linkage() {
+            Linkage::Internal | Linkage::Private => false,
+            Linkage::LinkOnceODR if global.has_unnamed_addr() && global.is_constant() => true,
+            _ => return None,
+        };
+        let mut points = Vec::new();
+        if lazy {
+            let mut uses = global.get_first_use();
+            let mut seen = HashSet::new();
+            while let Some(u) = uses {
+                uses = u.get_next_use();
+                // collect_insert_points already scans every operand of a user.
+                if !seen.insert(unsafe { LLVMGetUser(u.as_mut_ptr()) }) {
+                    continue;
+                }
+                if !use_user_supported(&u)
+                    || collect_insert_points(global, u.get_user(), &mut points)
+                        == InsertPointCollection::RequiresGlobalFallback
+                {
+                    // A constructor must own the whole field, never a subset of its uses.
+                    points.clear();
+                    break;
+                }
+            }
         }
-    }
-
-    pub fn new_struct_string(
-        global: GlobalValue<'a>,
-        len: u32,
-        flag: Option<GlobalValue<'a>>,
-        use_stack_alloc: bool,
-        user: Vec<(LLVMValueRef, u32)>,
-        struct_value: Option<StructValue<'a>>,
-        field_index: Option<u32>,
-    ) -> Self {
-        let user = Box::new(
-            user.iter()
-                .map(|(value_ref, op_num)| (value_ref.into_instruction_value(), *op_num))
-                .collect::<Vec<_>>(),
-        );
-        assert!(struct_value.is_some());
-        assert!(field_index.is_some());
-        EncryptedGlobalValue {
+        // A constructor cannot initialize TLS instances created by later threads.
+        if points.is_empty() && global.is_thread_local() {
+            return None;
+        }
+        if localize {
+            global.set_linkage(Linkage::Internal);
+            global.set_visibility(GlobalVisibility::Default);
+            // SAFETY: LLVM-C accepts null to detach this global from its COMDAT.
+            unsafe { LLVMSetComdat(global.as_value_ref(), std::ptr::null_mut()) };
+        }
+        if points.is_empty() {
+            global.set_constant(false);
+        }
+        let users = points
+            .into_iter()
+            .map(|(inst, index)| (inst.into_instruction_value(), index))
+            .collect();
+        Some(Self {
             global,
-            str_len: len,
-            flag,
-            oneshot: false,
-            use_stack_alloc,
-            users: NonNull::new(Box::leak(user)).unwrap(),
-            struct_value,
+            str_len,
             field_index,
+            users,
+        })
+    }
+
+    fn source(&self, builder: &inkwell::builder::Builder<'ctx>) -> anyhow::Result<PointerValue<'ctx>> {
+        let ptr = self.global.as_pointer_value();
+        match self.field_index {
+            None => Ok(ptr),
+            Some(index) => Ok(builder.build_struct_gep2(
+                self.global.get_value_type().into_struct_type(),
+                ptr,
+                index,
+                "field_gep",
+            )?),
         }
     }
 
-    #[allow(dead_code)]
-    pub fn push(&self, user: InstructionValue<'a>, op_num: u32) {
-        unsafe {
-            let _ = &(*self.users.as_ptr()).push((user, op_num));
+    fn emit_lazy(
+        &self,
+        module: &Module<'ctx>,
+        cfg: &StringEncryptionConfig,
+        mut emit: impl FnMut(
+            &inkwell::builder::Builder<'ctx>,
+            PointerValue<'ctx>,
+            PointerValue<'ctx>,
+            PointerValue<'ctx>,
+        ) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let ctx = module.get_context();
+        let builder = ctx.create_builder();
+        let dest = lazy::Destination::prepare(module, self, cfg.stack_alloc, cfg.allow_non_entry_stack_alloc);
+        for (i, &(inst, operand)) in self.users.iter().enumerate() {
+            let point = if inst.get_opcode() == InstructionOpcode::Phi {
+                inst.get_parent()
+                    .ok_or_else(|| anyhow::anyhow!("detached PHI"))?
+                    .get_first_insertion_pt()
+            } else {
+                inst
+            };
+            builder.position_before(&point);
+            let src = self.source(&builder)?;
+            match &dest {
+                lazy::Destination::Stack(buffers) => {
+                    let dst = buffers[i];
+                    emit(&builder, src, dst, amice_llvm::ptr_type!(ctx, i32_type).const_null())?;
+                    anyhow::ensure!(inst.set_operand(operand, dst), "failed to replace string operand");
+                },
+                lazy::Destination::WriteBack(flag) => emit(&builder, src, src, flag.as_pointer_value())?,
+            }
         }
-    }
-
-    pub fn is_array_string(&self) -> bool {
-        self.struct_value.is_none() && self.field_index.is_none()
-    }
-
-    pub fn is_struct_string(&self) -> bool {
-        self.struct_value.is_some() && self.field_index.is_some()
-    }
-
-    pub fn user_slice(&self) -> &[(InstructionValue<'a>, u32)] {
-        unsafe { (*self.users.as_ptr()).as_slice() }
-    }
-
-    #[allow(dead_code)]
-    pub fn len(&self) -> usize {
-        unsafe { (*self.users.as_ptr()).len() }
-    }
-
-    pub fn free(&self) {
-        unsafe {
-            let _ = Box::from_raw(self.users.as_ptr());
-        }
+        Ok(())
     }
 }
 
@@ -472,53 +483,5 @@ pub(crate) fn collect_insert_points<'a>(
         InsertPointCollection::RequiresGlobalFallback
     } else {
         InsertPointCollection::Direct
-    }
-}
-
-fn alloc_stack_string<'a>(
-    module: &mut Module<'a>,
-    string: EncryptedGlobalValue,
-    in_entry_block: bool,
-    inst: &InstructionValue,
-) -> anyhow::Result<PointerValue<'a>> {
-    let ctx = module.get_context();
-    let i32_ty = ctx.i32_type();
-    let i8_ty = ctx.i8_type();
-    let string_len = i32_ty.const_int(string.str_len as u64 + 1, false);
-
-    let builder = ctx.create_builder();
-    if !in_entry_block {
-        // 在非入口块分配，许多LLVM优化pass假设所有 alloca 都在入口块
-        // 可能阻止某些优化的进行
-        // 寄存器提升等优化可能受影响
-
-        // 如果指令是PHI节点，需要在基本块的第一个非PHI指令位置分配
-        let insert_point = if inst.get_opcode() == InstructionOpcode::Phi {
-            if let Some(parent_bb) = inst.get_parent() {
-                parent_bb.get_first_insertion_pt()
-            } else {
-                *inst
-            }
-        } else {
-            *inst
-        };
-
-        builder.position_before(&insert_point);
-        let container = builder.build_array_alloca(i8_ty, string_len, "string_container")?;
-        return Ok(container);
-    }
-
-    if in_entry_block
-        && let Some(parent_block) = inst.get_parent()
-        && let Some(parent_function) = parent_block.get_parent()
-        && let Some(entry_block) = parent_function.get_entry_block()
-        && let Some(terminator) = entry_block.get_terminator()
-    {
-        builder.position_before(&terminator);
-        let container = builder.build_array_alloca(i8_ty, string_len, "string_container")?;
-        Ok(container)
-    } else {
-        // 尝试栈入口块分配栈空间失败！
-        Err(anyhow::anyhow!("Failed to allocate stack string"))
     }
 }

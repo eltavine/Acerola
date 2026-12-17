@@ -3,7 +3,7 @@
 //! Tests various string encryption configurations:
 //! - XOR vs SIMD XOR algorithms
 //! - Lazy vs Global decryption timing
-//! - Stack vs Heap allocation
+//! - Stack copies vs in-place decryption
 //! - Multiple encryption passes
 
 mod common;
@@ -375,4 +375,202 @@ fn test_wide_strings_global_simd_xor() {
     let run = result.run();
     run.assert_success();
     check_wide_strings_output(&run.stdout_lines());
+}
+
+#[test]
+fn test_lazy_first_decryption_is_thread_safe_for_xor_algorithms() {
+    ensure_plugin_built();
+    let source = fixture_path("string_encryption", "lazy_first_access_threads.cpp", Language::Cpp);
+
+    for algorithm in ["xor", "simd_xor"] {
+        for (stack, inline, opt) in [(false, false, "O0"), (true, false, "O0"), (false, true, "O2")] {
+            let name = format!("lazy_first_access_threads_{algorithm}_{stack}_{opt}");
+            let config = ObfuscationConfig {
+                string_encryption: Some(true),
+                string_only_llvm_string: Some(!cfg!(target_env = "msvc")),
+                string_algorithm: Some(algorithm.into()),
+                string_decrypt_timing: Some("lazy".into()),
+                string_stack_alloc: Some(stack),
+                string_inline_decrypt_fn: Some(inline),
+                ..ObfuscationConfig::disabled()
+            };
+            let build = |output: &str| {
+                let cmd = CppCompileBuilder::new(&source, output)
+                    .config(config.clone())
+                    .optimization(opt);
+                if cfg!(target_env = "msvc") {
+                    cmd
+                } else {
+                    cmd.arg("-pthread")
+                }
+            };
+            let ir = build(&format!("{name}.ll")).arg("-S").arg("-emit-llvm").compile();
+            ir.assert_success();
+            let text = std::fs::read_to_string(ir.binary_path).unwrap();
+            // MSVC also encodes the marker in symbol names. Check the data initializer.
+            assert!(
+                !text.contains(r#"c"AMICE_LAZY_DECRYPT_RACE_TEST"#),
+                "unprocessed literal in {name}"
+            );
+            if !inline {
+                // Both paths must share one flag, even when the returned pointer
+                // forces a whole-string fallback from stack allocation.
+                let sites: Vec<_> = text
+                    .lines()
+                    .filter(|line| {
+                        line.contains("call ")
+                            && line.contains("i32 104")
+                            && (line.contains("@__amice__decrypt_strings_") || line.contains("@simd_xor_cipher_"))
+                    })
+                    .collect();
+                assert_eq!(sites.len(), 2, "{name}: {sites:?}");
+                let flags: Vec<_> = sites
+                    .iter()
+                    .map(|line| {
+                        line.split("dec_flag_")
+                            .nth(1)
+                            .expect("missing write-back flag")
+                            .split([',', ')'])
+                            .next()
+                            .unwrap()
+                    })
+                    .collect();
+                assert_eq!(flags[0], flags[1], "{name}: {sites:?}");
+                let decryptor = text
+                    .split("\ndefine ")
+                    .find(|body| {
+                        let header = body.lines().next().unwrap_or_default();
+                        header.contains("@__amice__decrypt_strings_") || header.contains("@simd_xor_cipher_")
+                    })
+                    .unwrap()
+                    .split("\n}")
+                    .next()
+                    .unwrap();
+                assert!(
+                    decryptor
+                        .lines()
+                        .any(|l| l.contains("load atomic i32") && l.contains("acquire, align 4"))
+                );
+                assert!(decryptor.contains("i32 0, i32 1 acq_rel acquire"));
+                assert!(
+                    decryptor
+                        .lines()
+                        .any(|l| l.contains("store atomic i32 2") && l.contains("release, align 4"))
+                );
+            }
+            let result = build(&name).compile();
+            result.assert_success();
+            result.run().assert_success();
+        }
+    }
+}
+
+#[test]
+fn lazy_flags_follow_storage_across_modules_and_threads() {
+    use common::{detect_llvm_config, llvm_tool_path, output_dir, output_with_watchdog_ref, plugin_path};
+    use std::process::Command;
+
+    ensure_plugin_built();
+    let dir = output_dir().join("lazy-linked");
+    std::fs::create_dir_all(&dir).unwrap();
+    let opt = detect_llvm_config().map_or_else(|| "opt".into(), |c| llvm_tool_path(&c.prefix, "opt"));
+    let driver = fixture_path("string_encryption", "lazy_linked_threads.cpp", Language::Cpp);
+    for algorithm in ["xor", "simd_xor"] {
+        let mut build = CppCompileBuilder::new(&driver, &format!("lazy_linked_{algorithm}"))
+            .without_plugin()
+            .optimization("O2");
+        if !cfg!(target_env = "msvc") {
+            build = build.arg("-pthread");
+        }
+        for unit in ["A", "B"] {
+            let input = dir.join(format!("{unit}.ll"));
+            let transformed = dir.join(format!("{algorithm}-{unit}.ll"));
+            std::fs::write(
+                &input,
+                format!(
+                    r#"
+@.str.tls = internal thread_local global [4 x i8] c"TLS\00", align 1
+@.str.odr = linkonce_odr unnamed_addr constant [4 x i8] c"ABC\00", align 1
+@.str.weak = weak_odr constant [4 x i8] c"ODR\00", align 1
+define ptr @read_{unit}() nosync memory(none) {{ ret ptr @.str.odr }}
+define ptr @weak_{unit}() {{ ret ptr @.str.weak }}
+define ptr @tls_{unit}() {{ ret ptr @.str.tls }}
+define ptr @caller_{unit}() nosync memory(none) {{
+  %p = call ptr @read_{unit}() nosync memory(none)
+  ret ptr %p
+}}
+"#
+                ),
+            )
+            .unwrap();
+            let mut cmd = Command::new(&opt);
+            ObfuscationConfig {
+                string_encryption: Some(true),
+                string_algorithm: Some(algorithm.into()),
+                string_decrypt_timing: Some("lazy".into()),
+                string_stack_alloc: Some(false),
+                string_inline_decrypt_fn: Some(false),
+                ..ObfuscationConfig::disabled()
+            }
+            .apply_to_command(&mut cmd);
+            cmd.env_remove("AMICE_CONFIG_PATH")
+                .env("AMICE_PASS_ORDER", "StringEncryption")
+                .arg(format!("--load-pass-plugin={}", plugin_path().display()))
+                .args(["-passes=default<O0>", "-verify-each", "-S"])
+                .arg(&input)
+                .arg("-o")
+                .arg(&transformed);
+            let output = output_with_watchdog_ref(&mut cmd);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let ir = std::fs::read_to_string(&transformed).unwrap();
+            assert!(ir.contains("@dec_flag_.str.tls = internal thread_local global i32 0"));
+            assert!(ir.contains("@.str.odr = internal unnamed_addr global"));
+            assert!(ir.contains("@.str.weak = weak_odr constant"));
+            assert!(!ir.contains("dec_flag_.str.weak"));
+            assert!(!ir.contains("nosync") && !ir.contains("memory(none)"));
+            build = build.arg(transformed.to_str().unwrap());
+        }
+        build.compile().run().assert_success();
+    }
+}
+
+#[test]
+fn lazy_stack_copies_stay_in_their_frame() {
+    ensure_plugin_built();
+    let source = fixture_path("string_encryption", "lazy_lifetime.c", Language::C);
+    for algorithm in ["xor", "simd_xor"] {
+        let result = CppCompileBuilder::new(&source, &format!("lazy_lifetime_{algorithm}.ll"))
+            .config(ObfuscationConfig {
+                string_algorithm: Some(algorithm.into()),
+                string_only_llvm_string: Some(false),
+                string_inline_decrypt_fn: Some(false),
+                ..string_config_lazy_xor_stack()
+            })
+            .arg("-S")
+            .arg("-emit-llvm")
+            .optimization("O0")
+            .compile();
+        result.assert_success();
+        let ir = std::fs::read_to_string(result.binary_path).unwrap();
+        let body = |name: &str| {
+            ir.split_once(&format!("@{name}("))
+                .unwrap()
+                .1
+                .split_once("\n}")
+                .unwrap()
+                .0
+        };
+        for name in ["publish", "forward", "offset"] {
+            let text = body(name);
+            assert!(
+                text.contains("dec_flag_") && !text.contains("string_container"),
+                "{name}: {text}"
+            );
+        }
+        let local = body("local_only");
+        assert!(
+            local.contains("string_container") && !local.contains("dec_flag_"),
+            "{local}"
+        );
+    }
 }

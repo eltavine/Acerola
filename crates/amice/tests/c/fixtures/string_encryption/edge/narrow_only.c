@@ -1,11 +1,14 @@
-// Plain i8 string only, short enough to sit within GlobalOpt's static
-// constructor evaluation budget. Used to document a PRE-EXISTING
-// simd_xor+global+O2 weakness (unrelated to wide-char support / PR #94):
-// at O2 the decrypt constructor is statically evaluated away and the
-// plaintext is restored. A longer string would exceed the budget and survive.
+// Keep the marker short enough for LLVM to evaluate a constructor at O2.
 #include <stdio.h>
+
+#ifdef INDIRECT_LITERAL
+static const char *volatile message = "SIMD_O2_BUG_MARKER";
+#endif
+
 int main(void) {
-    const char *s = "SIMD_O2_BUG_MARKER";
-    printf("%s\n", s);
+#ifndef INDIRECT_LITERAL
+    const char *message = "SIMD_O2_BUG_MARKER";
+#endif
+    printf("%s\n", message);
     return 0;
 }

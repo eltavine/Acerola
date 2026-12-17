@@ -18,7 +18,7 @@
 
 | Pass | 环境变量开关 | C/C++ | Rust | ObjC | 说明 |
 |:---|:---|:---:|:---:|:---:|:---|
-| String Encryption | `AMICE_STRING_ENCRYPTION` | ✅ | ✅ | ⏳ | 字符串加密，支持 `xor` / `simd_xor`、lazy/global 解密、栈/堆解密配置，覆盖宽字符（UTF-16/UTF-32/wchar_t）字面量 |
+| String Encryption | `AMICE_STRING_ENCRYPTION` | ✅ | ✅ | ⏳ | 字符串加密，支持 `xor` / `simd_xor`、lazy/global 解密、栈副本或原地回写，覆盖宽字符（UTF-16/UTF-32/wchar_t）字面量 |
 | Indirect Call | `AMICE_INDIRECT_CALL` | ✅ | ✅ | ❌ | 将直接调用改写为函数表/索引形式的间接调用 |
 | Indirect Branch | `AMICE_INDIRECT_BRANCH` | ✅ | ✅ | ❌ | 将分支改写为 `indirectbr`，支持 dummy block、表重排、索引加密等 flags |
 | Split Basic Block | `AMICE_SPLIT_BASIC_BLOCK` | ✅ | ✅ | ❌ | 按配置切割基本块 |
@@ -60,11 +60,13 @@
 |------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|-------|
 | AMICE_STRING_ENCRYPTION                  | 是否启用字符串加密：<br/>• `true` —— 启用；<br/>• `false` —— 关闭;                                                                            | false |
 | AMICE_STRING_ALGORITHM                   | 控制字符串的加密算法：<br/>• `xor` —— 使用异或加密字符串。<br/>• `simd_xor` —— (beta) 使用SIMD指令的异或加密字符串。                                             | xor   |
-| AMICE_STRING_DECRYPT_TIMING              | 控制字符串的解密时机：<br/>• `global` —— 程序启动时在全局初始化阶段一次性解密所有受保护字符串；<br/>• `lazy` —— 在每个字符串首次被使用前按需解密（随后可缓存）。 <br/>  备注：解密在栈上的字符串不支持这个配置！ | lazy  |
-| AMICE_STRING_STACK_ALLOC                 | (beta) 控制解密字符串的内存分配方式：<br/>• `true` —— 将解密的字符串分配到栈上；<br/>• `false` —— 将解密的字符串分配到堆上。<br/>  备注：栈分配模式下仅支持 `lazy` 解密时机！            | false |
+| AMICE_STRING_DECRYPT_TIMING | `global` 在启动时解密，`lazy` 在使用前解密。无法逐使用点插入调用时，整个字段回退到启动阶段。 | lazy |
+| AMICE_STRING_STACK_ALLOC | `false` 原地回写。`true` 仅在 `lazy` 模式下尝试栈副本。常量数组的所有使用点都必须是直接读取或明确不保留地址的非尾调用参数，否则整串回退到回写。 | false |
 | AMICE_STRING_INLINE_DECRYPT_FN           | 控制是否内联解密函数：<br/>• `true` ——内联解密函数；<br/>• `false` —— 不内联解密函数。                                                                   | false |
 | AMICE_STRING_ONLY_DOT_STRING             | 控制是否仅处理 `.str` 段中的字符串：<br/>• `true` ——只加密`.str`字符串；<br/>• `false` —— 可能加密了llvm::Module内的类型为char[]全局变量，导致崩溃。                    | true  |
-| AMICE_STRING_ALLOW_NON_ENTRY_STACK_ALLOC | 控制是否允许在栈解密模式下，在非基本块分配栈：<br/>• `true` ——允许，许多LLVM优化pass假设所有 alloca 都在入口块；<br/>• `false` —— 推荐                                   | false |
+| AMICE_STRING_ALLOW_NON_ENTRY_STACK_ALLOC | 控制是否允许在非入口基本块分配栈空间：<br/>• `true` ——允许，许多LLVM优化pass假设所有 alloca 都在入口块；<br/>• `false` —— 推荐                                   | false |
+
+`xor` 和 `simd_xor` 的懒加载回写按字符串字段共享一个原子状态。首个线程解密并发布完成状态，其他线程等待完成后读取。已完成的读取只检查状态。此机制不支持在信号处理器中重入同一字符串的解密。线程局部数据使用线程局部标志，无法按使用点处理的线程局部数据会跳过。可丢弃的 `linkonce_odr unnamed_addr` 常量转为模块内部副本，其他可能跨模块合并的定义保留原样。
 
 > **Rust 注意**
 > ```bash

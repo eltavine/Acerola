@@ -7,7 +7,7 @@
 //  - [N x i64] array ending in 0                     -> skipped (width filter)
 //  - [2 x i16] minimal wide string                   -> encrypt + round-trip
 #include <stdio.h>
-#include <uchar.h>
+#include "wide_types.h"
 
 struct Key16 {
     char16_t u[8];
