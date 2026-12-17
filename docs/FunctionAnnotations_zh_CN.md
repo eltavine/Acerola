@@ -106,15 +106,13 @@ int excluded_function(int x) {
 
 ### 自定义调用约定（Custom Calling Convention / Custom CC）
 
-为目标函数应用自定义调用约定，以改变参数传递与返回值处理的方式。
+用 `static __attribute__((noinline, annotate("+custom_cc"))) int add(int x, int y)` 标记需要变换的函数。未标注的函数保持原调用约定。
 
-- 开关
-    - `+custom_calling_conv`（别名：`+custom_cc`）
-        - 功能：启用自定义调用约定
-        - 默认值：true
-        - 关闭方式：在相应作用域设置为 false（见下文环境变量与函数注解）
+- `+custom_calling_conv`（别名 `+custom_cc`、`+customcc`）使用 LLVM `fastcc`。`-custom_calling_conv` 可排除该函数。
+- `+random_calling_conv` 在 x86-64 和 AArch64 上为每个函数随机选择一次 `fastcc` 或 `preserve_mostcc`，其他架构使用 `fastcc`。同时指定普通开关时，普通开关优先。
+- 旧式裸注解 `custom_calling_conv` 受 `AMICE_CUSTOM_CALLING_CONV` 控制。显式开关遵循函数注解优先级。
 
-> 当前不可用
+仅处理 `internal` 或 `private` 的非变参 C 调用约定定义。所有运行时引用必须是签名匹配的直接 `call` 或 `invoke`。函数地址逃逸、尾调用、显式内联标记或特殊 ABI 约束会使整个函数跳过。通过检查后，定义和所有调用点一起修改。具体寄存器分配取决于 LLVM 目标后端，机器码可能与原约定相同。
 
 ### 延时偏移加载（AMA: Delayed Offset Loading）
 

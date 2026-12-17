@@ -10,11 +10,16 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct CustomCallingConvConfig {
     pub enable: bool,
+    #[serde(skip)]
+    pub(crate) random: bool,
 }
 
 impl Default for CustomCallingConvConfig {
     fn default() -> Self {
-        Self { enable: true }
+        Self {
+            enable: true,
+            random: false,
+        }
     }
 }
 
@@ -34,7 +39,6 @@ impl FunctionAnnotationsOverlay for CustomCallingConvConfig {
         module: &mut Module<'a>,
         function: FunctionValue<'a>,
     ) -> anyhow::Result<Self::Config> {
-        let mut cfg = self.clone();
         let annotations_expr = module
             .read_function_annotate(function)
             .map_err(|e| anyhow::anyhow!("read function annotations failed: {}", e))?
@@ -45,11 +49,19 @@ impl FunctionAnnotationsOverlay for CustomCallingConvConfig {
             .parse(&annotations_expr)
             .map_err(|e| anyhow::anyhow!("parse function annotations failed: {}", e))?;
 
-        parser
+        // The default enables legacy bare annotations only. A missing selector
+        // must never opt an entire translation unit into a different ABI.
+        let explicit = parser
             .get_bool("custom_calling_conv")
             .or_else(|| parser.get_bool("custom_cc"))
-            .map(|v| cfg.enable = v);
-
-        Ok(cfg)
+            .or_else(|| parser.get_bool("customcc"));
+        let random = parser.get_bool("random_calling_conv");
+        let legacy = annotations_expr
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .any(|token| token == "custom_calling_conv");
+        Ok(Self {
+            enable: explicit.or(random).unwrap_or(self.enable && legacy),
+            random: explicit.is_none() && random == Some(true),
+        })
     }
 }

@@ -31,7 +31,7 @@ Note: this policy only covers Rust panics inside a pass. LLVM verifier failures 
 | Function Wrapper | `AMICE_FUNCTION_WRAPPER` | ✅ | ✅ | ❌ | Creates wrapper functions and replaces call sites |
 | Clone Function | `AMICE_CLONE_FUNCTION` | ✅ | ✅ | ❌ | Constant-argument specialization by function cloning |
 | Alias Access | `AMICE_ALIAS_ACCESS` | ✅ | ✅ | ❌ | Pointer-chain based alias access obfuscation |
-| Custom Calling Conv | `AMICE_CUSTOM_CALLING_CONV` | ⏳ | ⏳ | ❌ | Placeholder; currently performs no calling-convention transform |
+| Custom Calling Conv | `AMICE_CUSTOM_CALLING_CONV` | ✅ | ⏳ | ❌ | Updates annotated internal functions and their direct call sites |
 | Delay Offset Loading | `AMICE_DELAY_OFFSET_LOADING` | ✅ | ⏳ | ❌ | Delayed GEP offset loading with optional XOR protection |
 | Param Aggregate | `AMICE_PARAM_AGGREGATE` | ✅ | ⏳ | ❌ | Parameter aggregation obfuscation |
 | Basic Block Outlining | `AMICE_BASIC_BLOCK_OUTLINING` | ✅ | ⏳ | ❌ | Extracts basic blocks into standalone helper functions, also known as BB2Func |
@@ -254,9 +254,9 @@ Source code: `crates/amice/src/aotu/custom_calling_conv`
 
 | Variable                  | Description                                                                       | Default |
 |---------------------------|-----------------------------------------------------------------------------------|---------|
-| AMICE_CUSTOM_CALLING_CONV | Enable custom calling convention:<br/>- `true` — enabled<br/>- `false` — disabled | true    |
+| AMICE_CUSTOM_CALLING_CONV | Honor the legacy bare `custom_calling_conv` annotation | true |
 
-> The configuration defaults to true, but the calling-convention implementation is currently a placeholder. Even an annotation does not produce a calling-convention transform.
+Only annotated functions are selected. `+custom_cc` and `+random_calling_conv` can override this default. See [Function Annotations](FunctionAnnotations_en_US.md) for eligibility and exclusions.
 
 ## GEP Offset Obfuscation (Delayed Offset Loading)
 

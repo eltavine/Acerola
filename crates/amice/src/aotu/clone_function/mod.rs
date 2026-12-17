@@ -226,6 +226,7 @@ fn do_replace_call_with_call_to_specialized_function<'a>(
 
     // 生成新的调用指令
     let new_call_site = builder.build_call(special_function, &new_call_args, "cloned.call")?;
+    new_call_site.set_call_convention(special_function.get_call_conventions());
 
     let new_inst = (new_call_site.as_value_ref() as LLVMValueRef).into_instruction_value();
 

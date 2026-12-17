@@ -106,15 +106,13 @@ Specializes functions for constant arguments: when a function is called with all
 
 ### Custom Calling Convention
 
-Applies custom calling conventions to target functions, changing parameter passing and return value handling.
+Mark a function with a declaration such as `static __attribute__((noinline, annotate("+custom_cc"))) int add(int x, int y)`. Unannotated functions keep their original convention.
 
-- Switch
-    - `+custom_calling_conv` (alias: `+custom_cc`)
-        - Function: Enable custom calling convention
-        - Default: true
-        - Note: Set to false to disable
+- `+custom_calling_conv` (aliases `+custom_cc`, `+customcc`) selects LLVM `fastcc`. Use `-custom_calling_conv` to opt out.
+- `+random_calling_conv` chooses `fastcc` or `preserve_mostcc` once per function on x86-64 and AArch64. Other architectures use `fastcc`. An explicit non-random switch takes precedence if both are present.
+- The legacy bare annotation `custom_calling_conv` follows `AMICE_CUSTOM_CALLING_CONV`. Explicit switches follow normal annotation precedence.
 
-> Currently unavailable
+Only non-variadic `internal` or `private` definitions using the C convention qualify. Every runtime use must be a direct `call` or `invoke` with a matching signature. Escaping addresses, tail calls, explicit inline markers and special ABI constraints cause the whole function to be skipped. The pass updates the definition and all sites together. Register assignment depends on the LLVM target backend and can match the original machine code.
 
 ### Delayed Offset Loading (AMA)
 

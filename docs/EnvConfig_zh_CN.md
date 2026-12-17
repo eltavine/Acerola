@@ -31,7 +31,7 @@
 | Function Wrapper | `AMICE_FUNCTION_WRAPPER` | ✅ | ✅ | ❌ | 生成包装函数并替换调用点 |
 | Clone Function | `AMICE_CLONE_FUNCTION` | ✅ | ✅ | ❌ | 常量参数特化克隆 |
 | Alias Access | `AMICE_ALIAS_ACCESS` | ✅ | ✅ | ❌ | 基于指针链的别名访问混淆 |
-| Custom Calling Conv | `AMICE_CUSTOM_CALLING_CONV` | ⏳ | ⏳ | ❌ | 预留实现，目前不执行调用约定变换 |
+| Custom Calling Conv | `AMICE_CUSTOM_CALLING_CONV` | ✅ | ⏳ | ❌ | 按注解变换内部函数及其直接调用点的调用约定 |
 | Delay Offset Loading | `AMICE_DELAY_OFFSET_LOADING` | ✅ | ⏳ | ❌ | GEP 偏移延迟加载/可选 XOR 保护 |
 | Param Aggregate | `AMICE_PARAM_AGGREGATE` | ✅ | ⏳ | ❌ | 参数结构化聚合混淆 |
 | Basic Block Outlining | `AMICE_BASIC_BLOCK_OUTLINING` | ✅ | ⏳ | ❌ | 将基础块提取为独立子函数，亦称 BB2Func |
@@ -254,9 +254,9 @@ BCF 混淆程序控制流，增加逆向分析难度，在 OptimizerLast / FullL
 
 | 变量名                       | 说明                                             | 默认值  |
 |---------------------------|------------------------------------------------|------|
-| AMICE_CUSTOM_CALLING_CONV | 是否开启：<br/>• `true` —— 启用；<br/>• `false` —— 关闭; | true |
+| AMICE_CUSTOM_CALLING_CONV | 是否启用旧式裸注解 `custom_calling_conv` | true |
 
-> 配置默认值为 true，但当前调用约定实现仍是占位代码；即使添加注解也不会产生调用约定变换。
+仅处理显式选择的函数。`+custom_cc` 和 `+random_calling_conv` 可覆盖此默认值。变换范围和跳过条件见[函数注解](FunctionAnnotations_zh_CN.md)。
 
 ## GEP偏移量混淆（延迟偏移加载）
 
