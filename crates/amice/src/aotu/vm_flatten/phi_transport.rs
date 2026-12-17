@@ -4,7 +4,7 @@ use amice_plugin::inkwell::{
     values::{InstructionOpcode, InstructionValue, IntValue, PhiValue},
 };
 use anyhow::{Context, anyhow, ensure};
-use rand::Rng;
+use rand::RngExt;
 
 /// Original incoming values are captured before any CFG or PHI mutation.
 #[derive(Clone, Copy)]
@@ -68,7 +68,7 @@ pub(super) struct PhiCodec {
 }
 
 impl PhiCodec {
-    pub(super) fn generate(rng: &mut impl Rng) -> Self {
+    pub(super) fn generate(rng: &mut impl RngExt) -> Self {
         Self {
             operation: match rng.random_range(0..3) {
                 0 => TransportOp::Xor,

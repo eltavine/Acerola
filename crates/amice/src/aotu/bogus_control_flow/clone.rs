@@ -23,7 +23,7 @@ use amice_plugin::inkwell::{
     },
 };
 use anyhow::{Context, ensure};
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 fn has_attribute(function: FunctionValue<'_>, location: AttributeLoc, name: &str) -> bool {
     let kind = Attribute::get_named_enum_kind_id(name);

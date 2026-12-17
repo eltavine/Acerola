@@ -103,6 +103,7 @@ pub fn amice(args: TokenStream, input: TokenStream) -> TokenStream {
             "config" => {
                 if let Expr::Path(expr_path) = kv.value {
                     config_ty = Type::Path(syn::TypePath {
+                        attrs: expr_path.attrs,
                         qself: expr_path.qself,
                         path: expr_path.path,
                     })
@@ -197,7 +198,9 @@ pub fn amice(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         }
 
-        #[ctor::ctor]
+        // SAFETY: registration stores only static metadata and function pointers;
+        // it never calls into LLVM or depends on another constructor running first.
+        #[ctor::ctor(unsafe)]
         fn #reg_fn_ident() {
             fn installer(cfg: &crate::config::Config, manager: &mut amice_plugin::ModulePassManager, flag: crate::pass_registry::AmicePassFlag) -> bool {
                 let allowed_flag = <#struct_name as crate::pass_registry::AmicePassMetadata>::flag();

@@ -6,7 +6,6 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::SystemTime;
 
 use super::{
     CompileResult, LlvmConfig, ObfuscationConfig, detect_llvm_config, llvm_major_from_feature, plugin_path,
@@ -112,7 +111,7 @@ impl RustCompileBuilder {
 
         self.add_cargo_toolchain(&mut cmd);
 
-        cmd.arg("rustc");
+        cmd.arg("rustc").arg("--locked");
 
         if profile == "release" {
             cmd.arg("--release");
@@ -163,12 +162,14 @@ impl RustCompileBuilder {
         let fallback_dir = target_dir.join("amice-opt-fallback");
         fs::create_dir_all(&fallback_dir).expect("failed to create Rust opt fallback directory");
 
-        let output = self.emit_input_ir(config, profile);
+        // Cargo 1.100 changed the layout under target/. Give rustc an explicit
+        // destination rather than inferring it from Cargo's internal directories.
+        let input_ir = fallback_dir.join(format!("{}.input.ll", self.output_name));
+        let output = self.emit_input_ir(config, profile, &input_ir);
         if !output.status.success() {
             return CompileResult { output, binary_path };
         }
 
-        let input_ir = self.locate_emitted_ir(&target_dir);
         sanitize_ir_for_llvm21(&input_ir);
 
         let optimized_ir = fallback_dir.join(format!("{}.opt.ll", self.output_name));
@@ -188,44 +189,22 @@ impl RustCompileBuilder {
         CompileResult { output, binary_path }
     }
 
-    fn emit_input_ir(&self, config: &LlvmConfig, profile: &str) -> Output {
+    fn emit_input_ir(&self, config: &LlvmConfig, profile: &str, destination: &Path) -> Output {
         let mut cmd = Command::new("cargo");
         cmd.env("CARGO_INCREMENTAL", "0")
             .env("CCACHE_DISABLE", "1")
             .env(&config.env_var, &config.prefix);
         self.add_cargo_toolchain(&mut cmd);
-        cmd.arg("rustc");
+        cmd.arg("rustc").arg("--locked");
         if profile == "release" {
             cmd.arg("--release");
         }
         self.config.apply_to_command(&mut cmd);
-        cmd.arg("--").arg("--emit=llvm-ir");
+        let mut emit = std::ffi::OsString::from("--emit=llvm-ir=");
+        emit.push(destination);
+        cmd.arg("--").arg(emit);
         cmd.current_dir(&self.project_dir);
         crate::common::output_with_watchdog(cmd)
-    }
-
-    fn locate_emitted_ir(&self, target_dir: &Path) -> PathBuf {
-        let deps_dir = target_dir.join("deps");
-        let ir_files = fs::read_dir(&deps_dir)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", deps_dir.display()))
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "ll"))
-            .collect::<Vec<_>>();
-
-        let crate_prefix = format!("{}-", self.output_name);
-        newest_path(
-            ir_files
-                .iter()
-                .filter(|path| {
-                    path.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with(&crate_prefix))
-                })
-                .cloned(),
-        )
-        .or_else(|| newest_path(ir_files))
-        .unwrap_or_else(|| panic!("cargo rustc did not emit LLVM IR under {}", deps_dir.display()))
     }
 
     fn run_opt(&self, config: &LlvmConfig, profile: &str, input_ir: &Path, optimized_ir: &Path) -> Output {
@@ -293,7 +272,7 @@ impl RustCompileBuilder {
     }
 }
 
-fn rust_toolchain_override() -> Option<String> {
+pub(crate) fn rust_toolchain_override() -> Option<String> {
     env::var("AMICE_RUST_TOOLCHAIN")
         .ok()
         .map(|toolchain| toolchain.trim().trim_start_matches('+').to_string())
@@ -314,12 +293,4 @@ fn rustc_llvm_major(toolchain: Option<&str>) -> Option<u32> {
         .find_map(|line| line.trim().strip_prefix("LLVM version:"))
         .and_then(|version| version.trim().split('.').next())
         .and_then(|major| major.parse::<u32>().ok())
-}
-
-fn newest_path(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    paths.into_iter().max_by_key(|path| modified_time(path))
-}
-
-fn modified_time(path: &Path) -> Option<SystemTime> {
-    path.metadata().and_then(|metadata| metadata.modified()).ok()
 }

@@ -9,7 +9,7 @@ use amice_plugin::inkwell::llvm_sys::prelude::LLVMBasicBlockRef;
 use amice_plugin::inkwell::module::Module;
 use amice_plugin::inkwell::values::{FunctionValue, InstructionOpcode};
 use log::warn;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::HashMap;
 
 #[derive(Default)]

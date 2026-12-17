@@ -21,7 +21,7 @@ use amice_plugin::inkwell::{AddressSpace, IntPredicate};
 use amice_plugin::{LlvmModulePass, ModuleAnalysisManager, PreservedAnalyses};
 use anyhow::anyhow;
 use log::{Level, log_enabled};
-use rand::Rng;
+use rand::RngExt;
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 

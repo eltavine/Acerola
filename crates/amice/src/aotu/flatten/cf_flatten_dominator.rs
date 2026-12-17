@@ -15,7 +15,7 @@ use amice_plugin::inkwell::values::{AsValueRef, BasicValue, FunctionValue, Instr
 use amice_plugin::inkwell::{AddressSpace, IntPredicate};
 use anyhow::anyhow;
 use log::warn;
-use rand::Rng;
+use rand::RngExt;
 use rand::prelude::SliceRandom;
 use std::collections::HashMap;
 

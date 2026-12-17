@@ -27,11 +27,10 @@ llvm22-1 = ["inkwell/llvm22-1-no-llvm-linking"]
 llvm23-1 = ["inkwell/llvm23-1-no-llvm-linking"]
 
 [dependencies]
-lazy_static = "1.5.0"
-inkwell = { version = "0.11", default-features = false }
-strum = "0.27"
-strum_macros = "0.27"
+inkwell = { version = "0.11.0", default-features = false }
+strum = "0.28.0"
+strum_macros = "0.28.0"
 
 [build-dependencies]
 amice-build-support.workspace = true
-cc = "1"
+cc = "1.14.0"

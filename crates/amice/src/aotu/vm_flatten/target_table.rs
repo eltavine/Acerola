@@ -10,7 +10,7 @@ use amice_plugin::inkwell::{
     values::{AsValueRef, BasicValue, FunctionValue, IntValue, PointerValue},
 };
 use anyhow::{Context, ensure};
-use rand::{Rng, seq::SliceRandom};
+use rand::{RngExt, seq::SliceRandom};
 use std::collections::{HashMap, HashSet};
 
 /// A small bounded state domain keeps the generated table practical while
@@ -44,7 +44,7 @@ struct StaticProgram {
 }
 
 impl StaticProgram {
-    fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         // Keep one static expression operation. Multiple nested symbolic
         // additions are not representable by every 32-bit backend, while
         // this single envelope is supported by all LLVM targets here.
@@ -53,7 +53,7 @@ impl StaticProgram {
         Self { operations }
     }
 
-    fn constant(rng: &mut impl Rng, bits: u32) -> u64 {
+    fn constant(rng: &mut impl RngExt, bits: u32) -> u64 {
         if bits == 32 {
             rng.random_range(1..=0x1_0000_u64)
         } else {
@@ -99,7 +99,7 @@ pub(super) struct AddressProgram {
 }
 
 impl AddressProgram {
-    pub(super) fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    pub(super) fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         let count = rng.random_range(3..=7);
         let operations = (0..count)
             .map(|_| match rng.random_range(0..6) {
@@ -118,7 +118,7 @@ impl AddressProgram {
         }
     }
 
-    fn generate_selector(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate_selector(rng: &mut impl RngExt, bits: u32) -> Self {
         let count = rng.random_range(4..=7);
         let mut operations = vec![
             AddressOp::Multiply(rng.random::<u64>() | 1),
@@ -328,7 +328,7 @@ enum WitnessMix {
 }
 
 impl WitnessMix {
-    fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         match rng.random_range(0..5) {
             0 => Self::Xor,
             1 => Self::Add,
@@ -352,7 +352,7 @@ enum VariantSelector {
 }
 
 impl VariantSelector {
-    fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         match rng.random_range(0..4) {
             0 => Self::LowBits,
             1 => Self::Rotated {
@@ -433,7 +433,7 @@ struct VariantLayout {
 }
 
 impl VariantLayout {
-    fn generate(rng: &mut impl Rng) -> Self {
+    fn generate(rng: &mut impl RngExt) -> Self {
         Self {
             multiplier: rng.random_range(0..4) | 1,
             salt: rng.random_range(0..4),
@@ -469,7 +469,7 @@ pub(super) struct StateProgram {
 }
 
 impl StateProgram {
-    pub(super) fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    pub(super) fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         Self {
             operations: (0..rng.random_range(2..=6))
                 .map(|_| match rng.random_range(0..6) {
@@ -634,7 +634,7 @@ enum ShareFamily {
 }
 
 impl ShareFamily {
-    fn generate(rng: &mut impl Rng) -> Self {
+    fn generate(rng: &mut impl RngExt) -> Self {
         if rng.random_bool(0.5) {
             Self::XorAdd
         } else {
@@ -666,7 +666,7 @@ impl ShareFamily {
 }
 
 impl TargetFamily {
-    fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         match rng.random_range(0..4) {
             0 => Self::Direct,
             1 => Self::Reverse,
@@ -686,7 +686,7 @@ struct HashLayout {
 }
 
 impl HashLayout {
-    fn generate(count: usize, rng: &mut impl Rng) -> anyhow::Result<Self> {
+    fn generate(count: usize, rng: &mut impl RngExt) -> anyhow::Result<Self> {
         ensure!(count != 0, "VM hash row is empty");
         let buckets = u32::try_from(count)?
             .checked_next_power_of_two()
@@ -925,7 +925,7 @@ struct TargetPool<'ctx> {
     value_name: String,
 }
 
-fn pool_layout(pool_count: u32, rng: &mut impl Rng) -> anyhow::Result<(u32, Vec<u32>)> {
+fn pool_layout(pool_count: u32, rng: &mut impl RngExt) -> anyhow::Result<(u32, Vec<u32>)> {
     ensure!(pool_count > 0, "VM target pool is empty");
     let gap_count = rng.random_range(1..=pool_count.min(8));
     let pool_len = pool_count
@@ -935,7 +935,7 @@ fn pool_layout(pool_count: u32, rng: &mut impl Rng) -> anyhow::Result<(u32, Vec<
     Ok((pool_len, pool_slots(pool_count, pool_len, rng)?))
 }
 
-fn pool_slots(pool_count: u32, pool_len: u32, rng: &mut impl Rng) -> anyhow::Result<Vec<u32>> {
+fn pool_slots(pool_count: u32, pool_len: u32, rng: &mut impl RngExt) -> anyhow::Result<Vec<u32>> {
     ensure!(pool_count > 0, "VM target pool is empty");
     ensure!(pool_len > pool_count, "VM target pool has no room for all targets");
     let mut slots: Vec<_> = (1..pool_len).collect();
@@ -1078,7 +1078,7 @@ impl<'ctx> TargetTable<'ctx> {
         addresses: &[Vec<PointerValue<'ctx>>],
         frame_nonce: IntValue<'ctx>,
         frame_pointer: PointerValue<'ctx>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> anyhow::Result<Self> {
         ensure!(addresses.iter().all(|row| !row.is_empty()), "VM hash row is empty");
         let mut table = Self {
@@ -1098,7 +1098,7 @@ impl<'ctx> TargetTable<'ctx> {
         module: &Module<'ctx>,
         builder: &Builder<'ctx>,
         address_rows: &[Vec<PointerValue<'ctx>>],
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> anyhow::Result<HashMap<usize, TargetResolver<'ctx>>> {
         let mut addresses = Vec::new();
         let mut seen = HashSet::new();
@@ -1178,7 +1178,7 @@ impl<'ctx> TargetTable<'ctx> {
         module: &Module<'ctx>,
         builder: &Builder<'ctx>,
         addresses: &[PointerValue<'ctx>],
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         value_name: &str,
     ) -> anyhow::Result<PointerValue<'ctx>> {
         let bucket_len = u32::try_from(addresses.len())?;
@@ -1245,7 +1245,7 @@ impl<'ctx> TargetTable<'ctx> {
         module: &Module<'ctx>,
         bucket_len: usize,
         abi: TargetResolverAbi,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         value_name: &str,
     ) -> anyhow::Result<(FunctionValue<'ctx>, Vec<u64>)> {
         ensure!(
@@ -1447,7 +1447,7 @@ impl<'ctx> TargetTable<'ctx> {
         module: &Module<'ctx>,
         target_type: PointerType<'ctx>,
         choice_slot: PointerValue<'ctx>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         value_name: &str,
     ) -> anyhow::Result<FunctionValue<'ctx>> {
         let bool_type = module.get_context().bool_type();
@@ -1567,7 +1567,7 @@ impl<'ctx> TargetTable<'ctx> {
         addresses: &[PointerValue<'ctx>],
         pool_len: u32,
         share_families: &HashMap<usize, ShareFamily>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> anyhow::Result<TargetDomain<'ctx>> {
         let anchor = *addresses.first().context("empty VM target row")?;
         let mut pool_addresses = Vec::new();
@@ -1788,7 +1788,7 @@ impl<'ctx> TargetTable<'ctx> {
         gateway_tags: &[u64],
         programs: &[AddressProgram],
         decode_mode: DecodeMode,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> anyhow::Result<()> {
         ensure!(
             addresses.len() == gateway_tags.len(),
@@ -2248,7 +2248,7 @@ mod tests {
         AddressProgram, HashFamily, HashLayout, ShareFamily, TARGET_VARIANTS, VariantLayout, VariantSelector,
         pool_layout,
     };
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use std::collections::HashSet;
     use std::num::NonZeroU32;
 

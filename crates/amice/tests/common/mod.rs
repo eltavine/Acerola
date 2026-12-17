@@ -274,7 +274,7 @@ pub fn clang_compiler_path(is_cpp: bool) -> PathBuf {
 
 fn run_amice_build(config: Option<&LlvmConfig>) {
     let mut cmd = Command::new("cargo");
-    cmd.args(["build", "--release", "-p", "amice"]);
+    cmd.args(["build", "--locked", "--release", "-p", "amice"]);
     cmd.current_dir(workspace_root());
 
     // Apply LLVM-specific configuration if detected.

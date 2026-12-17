@@ -2,7 +2,13 @@
 
 English | [简体中文](Download_zh_CN.md)
 
-Download a plugin or Android NDK bundle from [Amice Releases](https://github.com/fuqiuluo/amice/releases). Using a release does not require cloning Amice or installing Rust to build Amice itself.
+Download a plugin or Android NDK bundle from [Amice Releases](https://github.com/eltavine/Acerola/releases). Using a release does not require cloning Amice or installing Rust to build Amice itself.
+
+## Nightly prereleases
+
+Pushes to `master` and manual full CI runs on that branch publish only after all tests, builds and checks pass. Tags use `nightly-YYYYMMDDTHHMMSSZ-shortSHA-runID` in UTC. Pull requests never publish. Nightlies do not replace Latest or overwrite older tags or assets.
+
+Download the desired file and its `.sha256` sidecar. In the download directory run `sha256sum -c filename.sha256` (macOS: `shasum -a 256 -c filename.sha256`). `SHA256SUMS` lists hashes for every platform.
 
 ## Linux / macOS: Match Your Compiler
 
@@ -16,6 +22,8 @@ uname -m
 If your project uses `clang-21` or a compiler at a specific path, query that command instead. Match the LLVM major, operating system and CPU architecture in the filename. For example, Linux x86_64 + Clang 21 uses `libamice-llvm21-linux-x86_64.so`.
 
 The macOS examples use Homebrew LLVM. Apple's Clang version number is not a direct match for the LLVM number in download names; inspect and use the Homebrew clang.
+
+Intel Mac binaries use conda-forge `llvmdev` and `llvm-tools`. Run `opt` in the same environment with the matching major. Apple Silicon binaries use Homebrew LLVM.
 
 ### You Already Have Compatible LLVM
 
@@ -61,6 +69,6 @@ Run `rustc -vV` and inspect `LLVM version`, then choose the corresponding plugin
 
 ## Windows Downloads
 
-[v0.1.6-beta.2](https://github.com/fuqiuluo/amice/releases/tag/v0.1.6-beta.2) does not provide a Windows DLL or Windows NDK bundle, so that version has no ready-to-use Windows download. Check Assets for other releases. Linux `.so` and macOS `.dylib` files cannot be loaded by Windows compilers.
+Choose `libamice-llvm<major>-windows-x86_64-opt.dll` (LLVM 18–20) and load it with the corresponding `opt.exe`. This DLL is not for LLD or Clang. There is no Android NDK bundle for Windows hosts.
 
 To prepare your own Windows plugin, see [Windows Source Builds](LLVMSetup_en_US.md#windows). This is a separate advanced workflow.

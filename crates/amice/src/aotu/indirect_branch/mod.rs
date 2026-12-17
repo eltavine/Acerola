@@ -11,7 +11,7 @@ use amice_plugin::inkwell::types::IntType;
 use amice_plugin::inkwell::values::{AsValueRef, BasicValue, FunctionValue, InstructionOpcode, PointerValue};
 use amice_plugin::inkwell::{AddressSpace, IntPredicate};
 use amice_plugin::{LlvmModulePass, ModuleAnalysisManager, PreservedAnalyses};
-use rand::Rng;
+use rand::RngExt;
 use rand::prelude::SliceRandom;
 
 const INDIRECT_BRANCH_TABLE_NAME: &str = "global_indirect_branch_table";

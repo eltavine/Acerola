@@ -14,14 +14,14 @@ runs:
     - name: Install existing NDK toolchains
       if: inputs.ndk-version != 'r30'
       id: legacy
-      uses: Ylarod/setup-ndk-clang@v1
+      uses: Ylarod/setup-ndk-clang@547b537653abe53f6c5aa36890f7e397559cb5c2 # v1.0.0
       with:
         ndk-version: ${{ inputs.ndk-version }}
 
     - name: Cache r30 host LLVM
       if: inputs.ndk-version == 'r30'
       id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.tool_cache }}/amice-ndk-r30-clang
         key: ndk-r30-r574158c-${{ runner.os }}-${{ runner.arch }}-v1

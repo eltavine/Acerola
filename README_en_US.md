@@ -2,13 +2,13 @@
 
 English | [简体中文](README.md)
 
-[![Release](https://img.shields.io/github/v/release/fuqiuluo/amice?include_prereleases)](https://github.com/fuqiuluo/amice/releases)
-[![CI](https://github.com/fuqiuluo/amice/actions/workflows/linux-x64-build.yml/badge.svg)](https://github.com/fuqiuluo/amice/actions/workflows/linux-x64-build.yml)
+[![Release](https://img.shields.io/github/v/release/eltavine/Acerola?include_prereleases&sort=date)](https://github.com/eltavine/Acerola/releases)
+[![CI](https://github.com/eltavine/Acerola/actions/workflows/release.yml/badge.svg)](https://github.com/eltavine/Acerola/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 Amice is a code-obfuscation tool that ships as an LLVM pass plugin. It provides string encryption, control-flow obfuscation and instruction-level VMP virtualization for C/C++, Rust and Android native code. With a prebuilt plugin, integration is a single `-fpass-plugin` flag on your existing build — no LLVM rebuild, no compiler changes, no source modifications.
 
-> **Status**: beta (v0.1.6-beta.2); configuration and behavior may change between releases. Prebuilt plugins cover LLVM/Clang 18–23 on Linux/macOS, plus Android NDK r27d–r30 (r29/r30 ship as complete bundles with the NDK and runtime libraries; r27d/r28c are plugin-only). No prebuilt Windows package yet; [build from source](docs/LLVMSetup_en_US.md) instead.
+> **Status**: beta (v0.1.7-beta.1). Successful `master` CI runs publish immutable Nightly prereleases with UTC timestamps. Targets include Linux/macOS (LLVM 18–23), Windows x64 (`opt` for LLVM 18–20) and Android NDK r27d–r30 (full bundles for r29/r30). See [downloads and verification](docs/Download_en_US.md).
 
 ## Features
 
@@ -25,7 +25,7 @@ See [Runtime Environment Variables](docs/EnvConfig_en_US.md) for the full pass s
 
 ## Quick Start
 
-Download the plugin matching your LLVM major from [Releases](https://github.com/fuqiuluo/amice/releases), then load it on your existing compile command with the feature switches you need:
+Download the plugin matching your LLVM major from [Releases](https://github.com/eltavine/Acerola/releases), then load it on your existing compile command with the feature switches you need:
 
 ```bash
 AMICE_STRING_ENCRYPTION=true \

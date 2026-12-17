@@ -395,8 +395,12 @@ fn compile_rust_fixture_to_ir(source: &Path, output_name: &str) -> PathBuf {
     std::fs::create_dir_all(&out_dir).expect("test output dir should be creatable");
     let output_ir = out_dir.join(output_name);
 
+    let mut compiler = Command::new("rustc");
+    if let Some(toolchain) = common::rust::rust_toolchain_override() {
+        compiler.arg(format!("+{toolchain}"));
+    }
     assert_success(command_output(
-        Command::new("rustc")
+        compiler
             .env("CCACHE_DISABLE", "1")
             .arg("--edition=2021")
             .arg("--crate-type=lib")

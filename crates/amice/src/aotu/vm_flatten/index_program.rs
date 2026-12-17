@@ -1,7 +1,7 @@
 use super::sbox::SBox;
 use amice_plugin::inkwell::{IntPredicate, builder::Builder, values::IntValue};
 use anyhow::ensure;
-use rand::Rng;
+use rand::RngExt;
 
 /// Bijections on Z/(2^32). Each transfer gets its own composition and constants.
 #[derive(Clone, Copy, Debug)]
@@ -161,17 +161,17 @@ pub(super) struct IndexProgram {
 }
 
 impl IndexProgram {
-    pub(super) fn generate(rng: &mut impl Rng, max_ops: u32) -> Self {
+    pub(super) fn generate(rng: &mut impl RngExt, max_ops: u32) -> Self {
         let count = rng.random_range(1..=max_ops.clamp(1, 32));
         Self::generate_with_count(rng, count)
     }
 
-    pub(super) fn generate_variants<const N: usize>(rng: &mut impl Rng, max_ops: u32) -> [Self; N] {
+    pub(super) fn generate_variants<const N: usize>(rng: &mut impl RngExt, max_ops: u32) -> [Self; N] {
         let count = rng.random_range(1..=max_ops.clamp(1, 32));
         std::array::from_fn(|_| Self::generate_with_count(rng, count))
     }
 
-    fn generate_with_count(rng: &mut impl Rng, count: u32) -> Self {
+    fn generate_with_count(rng: &mut impl RngExt, count: u32) -> Self {
         let substitution = rng.random_range(0..count);
         Self {
             operations: (0..count)

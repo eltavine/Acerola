@@ -29,7 +29,7 @@ AMICE 是宿主机加载的 LLVM 插件。Cargo feature、`LLVM_SYS_*_PREFIX`、
 
 ## 通用前置条件
 
-- Git 和 [Rust/Cargo](https://rustup.rs/)。仓库 CI 使用 Rust 1.89.0；使用其他版本时以实际构建结果为准。
+- Git 和 [Rust/Cargo](https://rustup.rs/)。仓库 CI 使用 Rust 1.100.1；使用其他版本时以实际构建结果为准。
 - LLVM 开发文件：`llvm-config`、头文件、库文件，以及用于运行示例的 `clang`、`opt`、`llvm-strings`。
 - C++ 构建工具：Linux 的 GCC/Clang、macOS 的 Xcode Command Line Tools，或 Windows 的 MSVC Build Tools 和 Windows SDK。
 
@@ -41,8 +41,8 @@ cargo --version
 尚未下载源码时：
 
 ```text
-git clone https://github.com/fuqiuluo/amice.git
-cd amice
+git clone https://github.com/eltavine/Acerola.git
+cd Acerola
 ```
 
 后续构建命令均在仓库根目录执行。

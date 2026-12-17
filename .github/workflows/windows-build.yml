@@ -1,0 +1,76 @@
+name: Windows plugin
+
+on:
+  workflow_call:
+    inputs:
+      rust:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 'Standalone build (lld is experimental and never published)'
+        type: choice
+        options: [opt, lld]
+        default: opt
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 / LLVM ${{ matrix.llvm }} / ${{ inputs.host || 'opt' }}
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - llvm: 18
+            package: 18.1.2-rust-1.78
+            sha256: 6b56b5721a1c779542494f3e207b0eafbdfb9293989786749c05cb824142320d
+          - llvm: 19
+            package: 19.1.5-rust-1.84
+            sha256: cea70d3bdbcfd774e98057cb0eaaa6c2c3245593724fb9c7921bb292e4996d85
+          - llvm: 20
+            package: 20.1.1-rust-1.87
+            sha256: 44762369059c0fdf5ec96e76024c14224d779737404bf0d16ca9e0b2e6859734
+    env:
+      LLVM: ${{ matrix.llvm }}
+      LINK_HOST: ${{ inputs.host || 'opt' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ inputs.rust || '1.100.1' }}
+      - name: Install verified LLVM plugin toolchain
+        shell: pwsh
+        run: |
+          $version = '${{ matrix.package }}'
+          $archive = "$env:RUNNER_TEMP\llvm.7z"
+          $url = "https://github.com/jamesmth/llvm-project/releases/download/v$version/llvm-lld-$version-windows-x86_64.7z"
+          curl.exe --fail --location --retry 3 -o $archive $url
+          if ($LASTEXITCODE -or (Get-FileHash $archive).Hash -ne '${{ matrix.sha256 }}') { throw 'Invalid toolchain' }
+          7z x -y "-o$env:RUNNER_TEMP" $archive | Out-Null
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          $prefix = "$env:RUNNER_TEMP\llvm"
+          if (!(Test-Path "$prefix\lib\$env:LINK_HOST.lib")) { throw 'Missing import library' }
+          "LLVM_SYS_$($env:LLVM)1_PREFIX=$prefix" >> $env:GITHUB_ENV
+          "$prefix\bin" >> $env:GITHUB_PATH
+      - name: Build DLL for the requested host
+        shell: pwsh
+        run: |
+          cargo build --locked --release -p amice --no-default-features --features "llvm$env:LLVM-1,win-link-$env:LINK_HOST"
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          $plugin = "dist\libamice-llvm$env:LLVM-windows-x86_64-$env:LINK_HOST.dll"
+          Copy-Item target\release\amice.dll $plugin
+          if ($env:LINK_HOST -eq 'opt') { python scripts/ci/smoke_plugin.py $plugin }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-${{ matrix.llvm }}-${{ env.LINK_HOST }}
+          path: dist/
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error

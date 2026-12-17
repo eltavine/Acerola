@@ -2,7 +2,13 @@
 
 [English](Download_en_US.md) | 简体中文
 
-从 [Amice Releases](https://github.com/fuqiuluo/amice/releases) 下载插件或 Android NDK bundle。使用发布版不需要克隆 Amice，也不需要安装用于构建 Amice 的 Rust 工具链。
+从 [Amice Releases](https://github.com/eltavine/Acerola/releases) 下载插件或 Android NDK bundle。使用发布版不需要克隆 Amice，也不需要安装用于构建 Amice 的 Rust 工具链。
+
+## Nightly 预发布版
+
+`master` 推送或在该分支手动运行完整 CI 后，只有测试、构建和校验全部通过才会发布。标签格式为 `nightly-YYYYMMDDTHHMMSSZ-短提交号-运行ID`，时间为 UTC。PR 不发布。Nightly 不替代稳定版 Latest，也不会覆盖旧标签或附件。
+
+下载所需文件及同名 `.sha256`，在下载目录执行 `sha256sum -c 文件名.sha256`（macOS：`shasum -a 256 -c 文件名.sha256`）。`SHA256SUMS` 列出所有平台的校验值。
 
 ## Linux / macOS：按编译器选择插件
 
@@ -16,6 +22,8 @@ uname -m
 如果项目使用 `clang-21` 或指定路径的编译器，就用那个命令查看版本。文件名中的 LLVM 主版本、系统和 CPU 架构都要匹配。例如，Linux x86_64 + Clang 21 对应 `libamice-llvm21-linux-x86_64.so`。
 
 macOS 示例使用 Homebrew LLVM。系统 Apple Clang 的版本号不能直接当作下载文件中的 LLVM 版本；请检查并使用 Homebrew 安装的 clang。
+
+Intel Mac 的预编译插件使用 conda-forge 的 `llvmdev` 和 `llvm-tools`，请在匹配主版本的同一环境中使用 `opt`。Apple Silicon 使用 Homebrew LLVM。
 
 ### 已经有兼容的 LLVM
 
@@ -61,6 +69,6 @@ clang --version
 
 ## Windows 的下载情况
 
-[v0.1.6-beta.2](https://github.com/fuqiuluo/amice/releases/tag/v0.1.6-beta.2) 没有提供 Windows DLL 或 Windows NDK bundle，因此这个版本没有 Windows 下载即用的路径。其他版本请查看其 Assets；Linux `.so` 和 macOS `.dylib` 不能供 Windows 编译器加载。
+选择 `libamice-llvm<主版本>-windows-x86_64-opt.dll`（LLVM 18–20），用匹配版本的 `opt.exe` 加载。该 DLL 不是 LLD 或 Clang 插件包。Windows 主机不提供 Android NDK bundle。
 
 需要在 Windows 上自行准备插件时，见 [Windows 源码构建](LLVMSetup_zh_CN.md#windows)。这是单独的进阶流程。

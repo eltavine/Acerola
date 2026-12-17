@@ -2,13 +2,13 @@
 
 [English](README_en_US.md) | 简体中文
 
-[![Release](https://img.shields.io/github/v/release/fuqiuluo/amice?include_prereleases)](https://github.com/fuqiuluo/amice/releases)
-[![CI](https://github.com/fuqiuluo/amice/actions/workflows/linux-x64-build.yml/badge.svg)](https://github.com/fuqiuluo/amice/actions/workflows/linux-x64-build.yml)
+[![Release](https://img.shields.io/github/v/release/eltavine/Acerola?include_prereleases&sort=date)](https://github.com/eltavine/Acerola/releases)
+[![CI](https://github.com/eltavine/Acerola/actions/workflows/release.yml/badge.svg)](https://github.com/eltavine/Acerola/actions/workflows/release.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 Amice 是一个以 LLVM Pass 插件形式工作的代码混淆工具，为 C/C++、Rust 和 Android 原生代码提供字符串加密、控制流混淆和指令级 VMP 虚拟化。下载预编译插件后，一条 `-fpass-plugin` 参数即可接入现有构建——不需要重新编译 LLVM，也不需要修改编译器或项目源码。
 
-> **状态**：当前为 beta（v0.1.6-beta.2），配置项和行为可能随版本调整。预编译插件覆盖 Linux/macOS 上的 LLVM/Clang 18–23，以及 Android NDK r27d–r30（其中 r29/r30 提供含 NDK 和运行库的完整 bundle，r27d/r28c 仅提供插件）；Windows 暂无预编译包，可[从源码构建](docs/LLVMSetup_zh_CN.md)。
+> **状态**：当前为 beta（v0.1.7-beta.1）。`master` 的 CI 通过后自动发布带 UTC 时间戳的不可变 Nightly 预发布版。覆盖 Linux/macOS（LLVM 18–23）、Windows x64（LLVM 18–20，`opt`）和 Android NDK r27d–r30（r29/r30 含完整 bundle）。[下载与校验](docs/Download_zh_CN.md)。
 
 ## 特性
 
@@ -25,7 +25,7 @@ Amice 是一个以 LLVM Pass 插件形式工作的代码混淆工具，为 C/C++
 
 ## 快速开始
 
-从 [Releases](https://github.com/fuqiuluo/amice/releases) 下载与你的 LLVM 主版本匹配的插件后，在原有编译命令上加载插件并打开功能开关：
+从 [Releases](https://github.com/eltavine/Acerola/releases) 下载与你的 LLVM 主版本匹配的插件后，在原有编译命令上加载插件并打开功能开关：
 
 ```bash
 AMICE_STRING_ENCRYPTION=true \

@@ -9,7 +9,7 @@ use amice_plugin::inkwell::{
     types::IntType,
     values::{AsValueRef, BasicValue, FunctionValue, InstructionOpcode as Op, InstructionValue, IntValue},
 };
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::collections::{HashMap, HashSet};
 
 fn operand(inst: InstructionValue<'_>, index: u32) -> IntValue<'_> {

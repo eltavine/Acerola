@@ -10,7 +10,7 @@
 error: unable to load plugin 'libamice.so': libLLVM.so: cannot open shared object file
 ```
 
-推荐方式是从 [AMICE Releases](https://github.com/fuqiuluo/amice/releases) 下载对应版本的 Android NDK bundle，在所选 release 的 Assets 中选择：
+推荐方式是从 [AMICE Releases](https://github.com/eltavine/Acerola/releases) 下载对应版本的 Android NDK bundle，在所选 release 的 Assets 中选择：
 
 - `amice-android-ndk-r30-linux-x86_64.tar.gz`
 - `amice-android-ndk-r30-darwin-x86_64.tar.gz`

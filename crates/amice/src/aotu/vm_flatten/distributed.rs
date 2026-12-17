@@ -21,7 +21,7 @@ use amice_plugin::inkwell::{
     },
 };
 use anyhow::{Context, ensure};
-use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+use rand::{RngExt, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 
@@ -43,7 +43,7 @@ enum BytecodeSelector {
 }
 
 impl BytecodeSelector {
-    fn generate(rng: &mut impl Rng) -> Self {
+    fn generate(rng: &mut impl RngExt) -> Self {
         match rng.random_range(0..4) {
             0 => Self::LowBits,
             1 => Self::Folded {
@@ -109,7 +109,7 @@ enum BytecodeEnvelope {
 }
 
 impl BytecodeEnvelope {
-    fn generate(rng: &mut impl Rng) -> Self {
+    fn generate(rng: &mut impl RngExt) -> Self {
         let selector = BytecodeSelector::generate(rng);
         match rng.random_range(0..3) {
             0 => {
@@ -357,7 +357,7 @@ enum GatewayCodec {
 }
 
 impl GatewayCodec {
-    fn generate(rng: &mut impl Rng, bits: u32) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32) -> Self {
         match rng.random_range(0..4) {
             0 => Self::Xor,
             1 => Self::Add,
@@ -442,7 +442,7 @@ struct GuardConfig {
 }
 
 impl GuardConfig {
-    fn generate(rng: &mut impl Rng, bits: u32, style: GuardStyle) -> Self {
+    fn generate(rng: &mut impl RngExt, bits: u32, style: GuardStyle) -> Self {
         let mask = if bits == 32 { u64::from(u32::MAX) } else { u64::MAX };
         let reject = rng.random::<u64>() & mask;
         // Adjacent values make the affine and masked forms invertible while
@@ -459,7 +459,7 @@ impl GuardConfig {
         }
     }
 
-    fn edge_assignments(rng: &mut impl Rng, edges: usize) -> Vec<usize> {
+    fn edge_assignments(rng: &mut impl RngExt, edges: usize) -> Vec<usize> {
         let mut assignments: Vec<_> = (0..edges)
             .map(|edge| {
                 if edge < GuardStyle::ALL.len() {
@@ -529,7 +529,7 @@ impl GuardConfig {
         self,
         module: &Module<'ctx>,
         address_word: IntType<'ctx>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         value_name: &str,
     ) -> anyhow::Result<FunctionValue<'ctx>> {
         let ctx = module.get_context();
@@ -602,7 +602,7 @@ impl GuardConfig {
 }
 
 impl StateTiming {
-    fn generate(rng: &mut impl Rng) -> Self {
+    fn generate(rng: &mut impl RngExt) -> Self {
         if rng.random_bool(0.5) {
             Self::BeforeTarget
         } else {
@@ -767,7 +767,7 @@ fn freeze_witness<'ctx>(builder: &Builder<'ctx>, witness: IntValue<'ctx>, name: 
 fn create_continuation_helper<'ctx>(
     module: &Module<'ctx>,
     word: IntType<'ctx>,
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> anyhow::Result<FunctionValue<'ctx>> {
     let ctx = module.get_context();
     let pointer = ctx.ptr_type(AddressSpace::default());
@@ -2038,7 +2038,7 @@ fn lower_with_variants<'ctx, const PROGRAM_VARIANTS: usize>(
 mod tests {
     use super::{BytecodeEnvelope, DecodeMode, GatewayCodec, GuardConfig, GuardStyle, StateTiming};
     use amice_plugin::inkwell::{OptimizationLevel, context::Context};
-    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
     use std::collections::HashSet;
 
     #[test]

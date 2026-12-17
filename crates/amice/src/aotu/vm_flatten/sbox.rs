@@ -1,5 +1,5 @@
 use amice_plugin::inkwell::{builder::Builder, values::IntValue};
-use rand::{Rng, seq::SliceRandom};
+use rand::{RngExt, seq::SliceRandom};
 
 /// A public, per-function reversible nonlinear network.
 ///
@@ -24,7 +24,7 @@ pub(super) struct SBox {
 }
 
 impl SBox {
-    pub(super) fn generate(rng: &mut impl Rng) -> Self {
+    pub(super) fn generate(rng: &mut impl RngExt) -> Self {
         let count = rng.random_range(4..=7);
         let value_name = format!("v{:016x}", rng.random::<u64>());
         let mut operations = vec![

@@ -1,569 +1,174 @@
-name: Release
+name: CI and immutable releases
 
 on:
+  pull_request:
+    branches: [master]
   push:
-    tags:
-      - 'v*'
+    branches: [master]
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: 'Existing tag to publish, for example v0.1.5'
-        required: true
-        type: string
 
+# The tested SHA, not the moving branch tip, owns the artifacts and release.
+# Do not coalesce pushes: even closely spaced commits get independent runs.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-
-concurrency:
-  group: release-${{ inputs.tag_name || github.ref_name }}
-  cancel-in-progress: false
+  RUST_VERSION: '1.100.1'
 
 jobs:
-  create-release:
-    name: Create GitHub Release
-    runs-on: ubuntu-latest
+  checks:
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.version.outputs.rust }}
     steps:
-      - name: Create or update release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          generate_release_notes: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - id: version
+        run: echo "rust=$RUST_VERSION" >> "$GITHUB_OUTPUT"
+      - run: cargo fmt --all -- --check
+      - run: python3 -B -m unittest discover -s scripts/tests -v
 
   linux:
-    name: "Release LLVM ${{ matrix.llvm-version[0] }} Linux x86_64"
-    needs: create-release
-    runs-on: ubuntu-latest
-    env:
-      BUILD_OUTPUT_PATH: target/release
+    name: Full suite / ${{ matrix.os }} / LLVM ${{ matrix.llvm }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        llvm-version:
-#          - ["12", "12-0", "120", "v12.0.1-rust-1.55/llvm-lld-12.0.1-rust-1.55-linux-x86_64.tar.gz"]
-#          - ["13", "13-0", "130", "v13.0.0-rust-1.59/llvm-lld-13.0.0-rust-1.59-linux-x86_64.tar.gz"]
-#          - ["14", "14-0", "140", "v14.0.6-rust-1.64/llvm-lld-14.0.6-rust-1.64-linux-x86_64.tar.gz"]
-#          - ["15", "15-0", "150", "v15.0.0-rust-1.65/llvm-lld-15.0.0-rust-1.65-linux-x86_64.tar.gz"]
-#          - ["16", "16-0", "160", "16.0"]
-#          - ["17", "17-0", "170", "17.0"]
-          - ["18", "18-1", "181", "18.1"]
-          - ["19", "19-1", "191", "19.1"]
-          - ["20", "20-1", "201", "20.1"]
-          - ["21", "21-1", "211", "21.1"]
-          - ["22", "22-1", "221", "22.1"]
-          - ["23", "23-1", "231", "23.1"]
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Cache Rust Dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: release-${{ runner.os }}-cargo-llvm${{ matrix.llvm-version[0] }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-${{ runner.os }}-cargo-llvm${{ matrix.llvm-version[0] }}-
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.89.0'
-
-      - name: Install Dependencies
-        run: |
-          set -euxo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          sudo apt update
-          sudo apt install --no-install-recommends -y libtinfo6
-          for dir in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu; do
-            if [ -e "${dir}/libtinfo.so.6" ] && [ ! -e "${dir}/libtinfo.so.5" ]; then
-              sudo ln -s libtinfo.so.6 "${dir}/libtinfo.so.5"
-            fi
-          done
-
-      - name: Install LLVM and Clang (LLVM >= 19.1)
-        if: ${{ matrix.llvm-version[0] >= 19 }}
-        run: |
-          set -euxo pipefail
-          major=${{ matrix.llvm-version[0] }}
-          suffix=${{ matrix.llvm-version[2] }}
-          sudo apt install --no-install-recommends -y lsb-release wget software-properties-common gnupg
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh "${major}"
-          sudo apt-get update
-          sudo apt install --no-install-recommends -y \
-            "libllvm${major}" \
-            "llvm-${major}" \
-            "llvm-${major}-dev" \
-            "llvm-${major}-runtime" \
-            "libpolly-${major}-dev"
-          prefix="/usr/lib/llvm-${major}"
-          echo "LLVM_SYS_${suffix}_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "${prefix}/bin" >> "$GITHUB_PATH"
-          if [ ! -e "${prefix}/lib/libLLVM.so" ]; then
-            if [ -e "${prefix}/lib/libLLVM-${major}.so" ]; then
-              sudo ln -s "libLLVM-${major}.so" "${prefix}/lib/libLLVM.so"
-            elif [ -e "/usr/lib/x86_64-linux-gnu/libLLVM-${major}.so.1" ]; then
-              sudo ln -s "../../x86_64-linux-gnu/libLLVM-${major}.so.1" "${prefix}/lib/libLLVM.so"
-            fi
-          fi
-
-      - name: Install LLVM and Clang (16 <= LLVM < 19)
-        uses: KyleMayes/install-llvm-action@v2
-        if: ${{ matrix.llvm-version[0] > 15 && matrix.llvm-version[0] < 19 }}
-        with:
-          version: ${{ matrix.llvm-version[0] }}
-
-      - name: Configure LLVM env (16 <= LLVM < 19)
-        if: ${{ matrix.llvm-version[0] > 15 && matrix.llvm-version[0] < 19 }}
-        run: |
-          set -euxo pipefail
-          major=${{ matrix.llvm-version[0] }}
-          suffix=${{ matrix.llvm-version[2] }}
-          prefix="/usr/lib/llvm-${major}"
-          libdir="${prefix}/lib"
-          if [ ! -x "${prefix}/bin/llvm-config" ]; then
-            echo "ERROR: expected system LLVM prefix is missing: ${prefix}"
-            echo "The regular Linux CI uses this prefix successfully for LLVM ${major}."
-            exit 1
-          fi
-          echo "LLVM_SYS_${suffix}_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "LLVM_LIBDIR=${libdir}" >> "$GITHUB_ENV"
-          echo "${prefix}/bin" >> "$GITHUB_PATH"
-          if [ ! -e "${libdir}/libLLVM.so" ]; then
-            if [ -e "${libdir}/libLLVM-${major}.so" ]; then
-              sudo ln -s "libLLVM-${major}.so" "${libdir}/libLLVM.so"
-            elif [ -e "/usr/lib/x86_64-linux-gnu/libLLVM-${major}.so.1" ]; then
-              sudo ln -s "../../x86_64-linux-gnu/libLLVM-${major}.so.1" "${libdir}/libLLVM.so"
-            fi
-          fi
-
-      - name: Install LLVM and Clang (12 <= LLVM <= 15)
-        if: ${{ matrix.llvm-version[0] >= 12 && matrix.llvm-version[0] <= 15 }}
-        run: |
-          set -euxo pipefail
-          suffix=${{ matrix.llvm-version[2] }}
-          rm -rf "$HOME/llvm"
-          mkdir -p "$HOME"
-          wget --user-agent='GithubCI' -O llvm.tar.gz https://github.com/jamesmth/llvm-project/releases/download/${{ matrix.llvm-version[3] }}
-          tar -C "$HOME" -xf llvm.tar.gz
-          echo "LLVM_SYS_${suffix}_PREFIX=$HOME/llvm" >> "$GITHUB_ENV"
-          echo "$HOME/llvm/bin" >> "$GITHUB_PATH"
-
-      - name: Build libamice.so
-        run: |
-          set -euxo pipefail
-          cargo build --release --no-default-features --features llvm${{ matrix.llvm-version[1] }}
-          file "${BUILD_OUTPUT_PATH}/libamice.so"
-          ldd "${BUILD_OUTPUT_PATH}/libamice.so" || true
-
-      - name: Prepare release assets
-        run: |
-          set -euxo pipefail
-          mkdir -p dist
-          asset="libamice-llvm${{ matrix.llvm-version[0] }}-linux-x86_64.so"
-          cp "${BUILD_OUTPUT_PATH}/libamice.so" "dist/${asset}"
-          sha256sum "dist/${asset}" > "dist/${asset}.sha256"
-          ls -lh dist
-
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: |
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-linux-x86_64.so
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-linux-x86_64.so.sha256
-
-  # Native ARM64 runner (free for public repos). Every LLVM version here uses
-  # apt.llvm.org, which publishes aarch64 packages for LLVM >= 18 on noble, so
-  # the x86_64-only KyleMayes/install-llvm-action and jamesmth tarball paths
-  # from the linux job are not used.
-  linux-arm64:
-    name: "Release LLVM ${{ matrix.llvm-version[0] }} Linux ARM64"
-    needs: create-release
-    runs-on: ubuntu-24.04-arm
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        llvm: [18, 19, 20, 21, 22, 23]
     env:
-      BUILD_OUTPUT_PATH: target/release
-    strategy:
-      fail-fast: false
-      matrix:
-        llvm-version:
-          - ["18", "18-1", "181"]
-          - ["19", "19-1", "191"]
-          - ["20", "20-1", "201"]
-          - ["21", "21-1", "211"]
-          - ["22", "22-1", "221"]
-          - ["23", "23-1", "231"]
+      LLVM: ${{ matrix.llvm }}
+      AMICE_FORCE_OPT_FALLBACK: '1'
     steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Cache Rust Dependencies
-        uses: actions/cache@v4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: release-${{ runner.os }}-${{ runner.arch }}-cargo-llvm${{ matrix.llvm-version[0] }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-${{ runner.os }}-${{ runner.arch }}-cargo-llvm${{ matrix.llvm-version[0] }}-
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.89.0'
-
-      - name: Install Dependencies
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install LLVM and matching Rust fixture compiler
+        run: bash scripts/ci/linux-llvm.sh
+      - name: Build the plugin before loading it in the tests
+        run: cargo build --locked --release -p amice --no-default-features --features "llvm$LLVM-1"
+      - name: Test every workspace crate, fixture and integration target
         run: |
-          set -euxo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          sudo apt update
-          sudo apt install --no-install-recommends -y libtinfo6
-
-      # apt.llvm.org's noble arm64 pocket cannot install llvm-18-dev (its
-      # libllvm18 rebuild declares a Breaks clause that matches its own
-      # llvm-18-dev); Ubuntu noble's own arm64 LLVM 18.1.3 covers this leg.
-      - name: Install LLVM and Clang (LLVM 18, Ubuntu archive)
-        if: ${{ matrix.llvm-version[0] == 18 }}
+          cargo test --locked --release --workspace --no-default-features \
+            --features "amice/llvm$LLVM-1" --no-fail-fast -- --test-threads=1
+      - name: Stage tested binary
         run: |
-          set -euxo pipefail
-          major=${{ matrix.llvm-version[0] }}
-          suffix=${{ matrix.llvm-version[2] }}
-          sudo apt-get update
-          sudo apt install --no-install-recommends -y \
-            "libllvm${major}" \
-            "llvm-${major}" \
-            "llvm-${major}-dev" \
-            "llvm-${major}-runtime" \
-            "libpolly-${major}-dev"
-          prefix="/usr/lib/llvm-${major}"
-          echo "LLVM_SYS_${suffix}_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "${prefix}/bin" >> "$GITHUB_PATH"
-          if [ ! -e "${prefix}/lib/libLLVM.so" ]; then
-            if [ -e "${prefix}/lib/libLLVM-${major}.so" ]; then
-              sudo ln -s "libLLVM-${major}.so" "${prefix}/lib/libLLVM.so"
-            elif [ -e "/usr/lib/aarch64-linux-gnu/libLLVM-${major}.so.1" ]; then
-              sudo ln -s "../../aarch64-linux-gnu/libLLVM-${major}.so.1" "${prefix}/lib/libLLVM.so"
-            fi
-          fi
-
-      - name: Install LLVM and Clang (LLVM >= 19)
-        if: ${{ matrix.llvm-version[0] >= 19 }}
-        run: |
-          set -euxo pipefail
-          major=${{ matrix.llvm-version[0] }}
-          suffix=${{ matrix.llvm-version[2] }}
-          sudo apt install --no-install-recommends -y lsb-release wget software-properties-common gnupg
-          wget https://apt.llvm.org/llvm.sh
-          chmod +x llvm.sh
-          sudo ./llvm.sh "${major}"
-          sudo apt-get update
-          sudo apt install --no-install-recommends -y \
-            "libllvm${major}" \
-            "llvm-${major}" \
-            "llvm-${major}-dev" \
-            "llvm-${major}-runtime" \
-            "libpolly-${major}-dev"
-          prefix="/usr/lib/llvm-${major}"
-          echo "LLVM_SYS_${suffix}_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "${prefix}/bin" >> "$GITHUB_PATH"
-          if [ ! -e "${prefix}/lib/libLLVM.so" ]; then
-            if [ -e "${prefix}/lib/libLLVM-${major}.so" ]; then
-              sudo ln -s "libLLVM-${major}.so" "${prefix}/lib/libLLVM.so"
-            elif [ -e "/usr/lib/aarch64-linux-gnu/libLLVM-${major}.so.1" ]; then
-              sudo ln -s "../../aarch64-linux-gnu/libLLVM-${major}.so.1" "${prefix}/lib/libLLVM.so"
-            fi
-          fi
-
-      - name: Build libamice.so
-        run: |
-          set -euxo pipefail
-          cargo build --release --no-default-features --features llvm${{ matrix.llvm-version[1] }}
-          file "${BUILD_OUTPUT_PATH}/libamice.so"
-          ldd "${BUILD_OUTPUT_PATH}/libamice.so" || true
-
-      - name: Prepare release assets
-        run: |
-          set -euxo pipefail
+          arch=$(uname -m)
           mkdir -p dist
-          asset="libamice-llvm${{ matrix.llvm-version[0] }}-linux-arm64.so"
-          cp "${BUILD_OUTPUT_PATH}/libamice.so" "dist/${asset}"
-          sha256sum "dist/${asset}" > "dist/${asset}.sha256"
-          ls -lh dist
-
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+          cp target/release/libamice.so "dist/libamice-llvm$LLVM-linux-${arch/aarch64/arm64}.so"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: |
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-linux-arm64.so
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-linux-arm64.so.sha256
+          name: release-linux-${{ matrix.os }}-${{ matrix.llvm }}
+          path: dist/
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
 
+  android:
+    needs: checks
+    uses: ./.github/workflows/build-android-ndk.yml
+    with:
+      rust: ${{ needs.checks.outputs.rust }}
+
+  # These builds are not needed to run the Linux and Android suites.
   macos:
-    name: "Release LLVM ${{ matrix.llvm-version[0] }} ${{ matrix.os }}"
-    needs: create-release
-    runs-on: ${{ matrix.os }}
-    env:
-      BUILD_OUTPUT_PATH: target/release
+    needs: [checks, linux, android]
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-latest]
-        llvm-version:
-          - ["18", "18-1", "181"]
-          - ["19", "19-1", "191"]
-          - ["20", "20-1", "201"]
-          - ["21", "21-1", "211"]
-          - ["22", "22-1", "221"]
-          - ["23", "23-1", "231"]
-        exclude:
-          - os: macos-15-intel
-            llvm-version: ["22", "22-1", "221"]
-          - os: macos-15-intel
-            llvm-version: ["23", "23-1", "231"]
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Cache Homebrew downloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            /Users/runner/Library/Caches/Homebrew
-            /opt/homebrew/Library/Caches/Homebrew
-            /usr/local/Homebrew/Library/Caches/Homebrew
-          key: release-${{ runner.os }}-${{ runner.arch }}-homebrew-downloads-llvm-${{ matrix.llvm-version[0] }}-v2
-          restore-keys: release-${{ runner.os }}-${{ runner.arch }}-homebrew-downloads-llvm-${{ matrix.llvm-version[0] }}-v2
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: '1.89.0'
-
-      - name: Install Homebrew LLVM
-        run: |
-          set -euxo pipefail
-          major=${{ matrix.llvm-version[0] }}
-          suffix=${{ matrix.llvm-version[2] }}
-          brew update
-          if ! brew install --force-bottle "llvm@${major}"; then
-            brew install "llvm@${major}"
-          fi
-          brew link --force --overwrite "llvm@${major}" || true
-          prefix="$(brew --prefix "llvm@${major}")"
-          "${prefix}/bin/llvm-config" --version
-          echo "LLVM_SYS_${suffix}_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "${prefix}/bin" >> "$GITHUB_PATH"
-          echo "LLVM_LIBDIR=${prefix}/lib" >> "$GITHUB_ENV"
-          echo "RUSTFLAGS=-C link-args=-Wl,-rpath,${prefix}/lib" >> "$GITHUB_ENV"
-
-      - name: Build libamice.dylib
-        run: |
-          set -euxo pipefail
-          cargo build --release --no-default-features --features llvm${{ matrix.llvm-version[1] }}
-          file "${BUILD_OUTPUT_PATH}/libamice.dylib"
-          otool -L "${BUILD_OUTPUT_PATH}/libamice.dylib" || true
-
-      - name: Prepare release assets
-        run: |
-          set -euxo pipefail
-          mkdir -p dist
-          arch="$(uname -m)"
-          asset="libamice-llvm${{ matrix.llvm-version[0] }}-macos-${arch}.dylib"
-          cp "${BUILD_OUTPUT_PATH}/libamice.dylib" "dist/${asset}"
-          shasum -a 256 "dist/${asset}" > "dist/${asset}.sha256"
-          ls -lh dist
-
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: |
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-macos-*.dylib
-            dist/libamice-llvm${{ matrix.llvm-version[0] }}-macos-*.dylib.sha256
-
-  android-ndk:
-    name: "Release Android NDK ${{ matrix.llvm-version[3] }} ${{ matrix.os }}"
-    needs: create-release
+        os: [macos-15, macos-15-intel]
+        llvm: [18, 19, 20, 21, 22, 23]
+    name: macOS / ${{ matrix.os }} / LLVM ${{ matrix.llvm }}
     runs-on: ${{ matrix.os }}
     env:
-      BUILD_OUTPUT_PATH: target/release
-    strategy:
-      fail-fast: false
-      matrix:
-        llvm-version:
-#          - ["14", "14-0", "140", "r25c", "r450784d1"]
-#          - ["17", "17-0", "170", "r26d", "r487747e"]
-          - ["18", "18-1", "181", "r27d", "r522817d"]
-          - ["19", "19-1", "191", "r28c", "r530567e"]
-          - ["21", "21-1", "211", "r29", "r563880c"]
-          - ["21", "21-1", "211", "r30", "r574158c"]
-        os: [ubuntu-latest, macos-latest]
+      LLVM: ${{ matrix.llvm }}
     steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag_name || github.ref }}
-
-      - name: Cache Rust Dependencies
-        uses: actions/cache@v4
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: release-${{ runner.os }}-cargo-android-ndk-${{ matrix.llvm-version[3] }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-${{ runner.os }}-cargo-android-ndk-${{ matrix.llvm-version[3] }}-
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+          toolchain: ${{ env.RUST_VERSION }}
+      # Intel macOS no longer has bottles for these Homebrew LLVM versions.
+      - name: Install Intel LLVM
+        if: runner.arch == 'X64'
+        id: intel
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
-          toolchain: '1.89.0'
-
-      - name: Install Android NDK Clang
-        id: ndk-clang
-        uses: ./.github/actions/setup-ndk-clang
-        with:
-          ndk-version: ${{ matrix.llvm-version[3] }}
-
-      - name: Configure Android NDK Clang
+          micromamba-version: '2.10.0-0'
+          environment-name: llvm
+          init-shell: none
+          create-args: >-
+            -c conda-forge llvmdev=${{ matrix.llvm }} llvm-tools=${{ matrix.llvm }}
+      - name: Configure LLVM
+        env:
+          INTEL_PREFIX: ${{ steps.intel.outputs.environment-path }}
         run: |
-          set -euxo pipefail
-          env_name="LLVM_SYS_${{ matrix.llvm-version[2] }}_PREFIX"
-          LLVM_HOME="${{ steps.ndk-clang.outputs.clang-path }}"
-          LLVM_LIBDIR="$("${LLVM_HOME}/bin/llvm-config" --libdir)"
-          echo "${env_name}=${LLVM_HOME}" >> "$GITHUB_ENV"
-          echo "LLVM_HOME=${LLVM_HOME}" >> "$GITHUB_ENV"
-          echo "LLVM_LIBDIR=${LLVM_LIBDIR}" >> "$GITHUB_ENV"
-          echo "${LLVM_HOME}/bin" >> "$GITHUB_PATH"
-
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            host_tag="linux-x86_64"
-            plugin_ext="so"
-            echo "LD_LIBRARY_PATH=${LLVM_LIBDIR}" >> "$GITHUB_ENV"
-            echo "CXXFLAGS=-stdlib=libc++ -I${LLVM_HOME}/include/c++/v1" >> "$GITHUB_ENV"
-            echo "LDFLAGS=-stdlib=libc++ -L${LLVM_LIBDIR}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            prefix=${INTEL_PREFIX:?}
           else
-            host_tag="darwin-x86_64"
-            plugin_ext="dylib"
-            SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-            echo "SDKROOT=${SDKROOT}" >> "$GITHUB_ENV"
-            echo "CFLAGS=-isysroot ${SDKROOT}" >> "$GITHUB_ENV"
-            echo "CXXFLAGS=-isysroot ${SDKROOT} -stdlib=libc++ -I${LLVM_HOME}/include/c++/v1" >> "$GITHUB_ENV"
-            echo "RUSTFLAGS=-C link-args=-Wl,-rpath,${LLVM_LIBDIR}" >> "$GITHUB_ENV"
-            echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+            brew install --force-bottle "llvm@$LLVM"
+            prefix=$(brew --prefix "llvm@$LLVM")
           fi
-
-          echo "ANDROID_HOST_TAG=${host_tag}" >> "$GITHUB_ENV"
-          echo "PLUGIN_EXT=${plugin_ext}" >> "$GITHUB_ENV"
-          echo "CC=${LLVM_HOME}/bin/clang" >> "$GITHUB_ENV"
-          echo "CXX=${LLVM_HOME}/bin/clang++" >> "$GITHUB_ENV"
-
-          if [ "${plugin_ext}" = "so" ] && [ ! -e "${LLVM_LIBDIR}/libLLVM.so" ]; then
-            candidate="$(find "${LLVM_LIBDIR}" "${LLVM_HOME}" -maxdepth 3 -name 'libLLVM*.so*' | sort | head -n 1 || true)"
-            if [ -z "${candidate}" ]; then
-              echo "ERROR: no libLLVM shared library found under ${LLVM_HOME}"
-              find "${LLVM_HOME}" -maxdepth 3 -type f -name 'libLLVM*' -print || true
-              exit 1
-            fi
-            ln -s "${candidate}" "${LLVM_LIBDIR}/libLLVM.so"
-          fi
-          if [ "${plugin_ext}" = "dylib" ] && [ ! -e "${LLVM_LIBDIR}/libLLVM.dylib" ]; then
-            candidate="$(find "${LLVM_LIBDIR}" "${LLVM_HOME}" -maxdepth 3 -name 'libLLVM*.dylib*' | sort | head -n 1 || true)"
-            if [ -z "${candidate}" ]; then
-              echo "ERROR: no libLLVM dylib found under ${LLVM_HOME}"
-              find "${LLVM_HOME}" -maxdepth 3 -type f -name 'libLLVM*' -print || true
-              exit 1
-            fi
-            ln -s "${candidate}" "${LLVM_LIBDIR}/libLLVM.dylib"
-          fi
-
-      - name: Build Android NDK libamice
+          [[ "$("$prefix/bin/llvm-config" --version)" == "$LLVM".* ]]
+          echo "LLVM_SYS_${LLVM}1_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+      - name: Build and load with matching opt
         run: |
-          set -euxo pipefail
-          cargo build --release --no-default-features --features llvm${{ matrix.llvm-version[1] }},android-ndk
-          file "${BUILD_OUTPUT_PATH}/libamice.${PLUGIN_EXT}"
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            otool -L "${BUILD_OUTPUT_PATH}/libamice.${PLUGIN_EXT}" || true
-          else
-            ldd "${BUILD_OUTPUT_PATH}/libamice.${PLUGIN_EXT}" || true
-          fi
-
-      - name: Prepare Android NDK plugin asset
-        run: |
-          set -euxo pipefail
+          set -euo pipefail
+          cargo build --locked --release -p amice --no-default-features --features "llvm$LLVM-1"
           mkdir -p dist
-          arch="$(uname -m)"
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            host="macos"
-          else
-            host="linux"
-          fi
-          asset="libamice-android-ndk-${{ matrix.llvm-version[3] }}-${host}-${arch}.${PLUGIN_EXT}"
-          cp "${BUILD_OUTPUT_PATH}/libamice.${PLUGIN_EXT}" "dist/${asset}"
-          if [ "${RUNNER_OS}" = "macOS" ]; then
-            shasum -a 256 "dist/${asset}" > "dist/${asset}.sha256"
-          else
-            sha256sum "dist/${asset}" > "dist/${asset}.sha256"
-          fi
-
-      - name: Install Android NDK for Bundle
-        id: setup-ndk
-        if: ${{ matrix.llvm-version[3] == 'r29' || matrix.llvm-version[3] == 'r30' }}
-        uses: nttld/setup-ndk@v1
+          plugin="dist/libamice-llvm$LLVM-macos-$(uname -m).dylib"
+          cp target/release/libamice.dylib "$plugin"
+          python3 scripts/ci/smoke_plugin.py "$plugin"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          ndk-version: ${{ matrix.llvm-version[3] }}
-          add-to-path: false
+          name: release-macos-${{ matrix.os }}-${{ matrix.llvm }}
+          path: dist/
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
 
-      - name: Package Android NDK Bundle
-        if: ${{ matrix.llvm-version[3] == 'r29' || matrix.llvm-version[3] == 'r30' }}
-        run: |
-          set -euxo pipefail
-          scripts/package_android_ndk_bundle.sh \
-            --ndk-home "${{ steps.setup-ndk.outputs.ndk-path }}" \
-            --llvm-home "${LLVM_HOME}" \
-            --plugin "${BUILD_OUTPUT_PATH}/libamice.${PLUGIN_EXT}" \
-            --ndk-release "${{ matrix.llvm-version[3] }}" \
-            --llvm-feature "llvm${{ matrix.llvm-version[1] }}" \
-            --clang-revision "${{ matrix.llvm-version[4] }}" \
-            --host-tag "${ANDROID_HOST_TAG}" \
-            --out-dir dist
-          ls -lh dist
+  windows:
+    needs: [checks, linux, android]
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      rust: ${{ needs.checks.outputs.rust }}
 
-      - name: Smoke Test Android NDK Bundle
-        if: ${{ matrix.llvm-version[3] == 'r29' || matrix.llvm-version[3] == 'r30' }}
-        run: |
-          set -euxo pipefail
-          package="$(ls dist/amice-android-ndk-${{ matrix.llvm-version[3] }}-*.tar.gz | head -n 1)"
-          tmp="$(mktemp -d)"
-          tar -xzf "$package" -C "$tmp"
-          python3 scripts/test_android_ndk_bundle.py \
-            --bundle "$tmp/amice-android-ndk-${{ matrix.llvm-version[3] }}-${ANDROID_HOST_TAG}" \
-            --ndk-release "${{ matrix.llvm-version[3] }}" \
-            --clang-revision "${{ matrix.llvm-version[4] }}"
-
-      - name: Upload Android NDK plugin assets
-        uses: softprops/action-gh-release@v2
+  publish:
+    name: Verify assets and publish once
+    needs: [checks, linux, android, macos, windows]
+    if: >-
+      success() && github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: |
-            dist/libamice-android-ndk-${{ matrix.llvm-version[3] }}-*
-
-      - name: Upload Android NDK bundle assets
-        if: ${{ matrix.llvm-version[3] == 'r29' || matrix.llvm-version[3] == 'r30' }}
-        uses: softprops/action-gh-release@v2
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tag_name: ${{ inputs.tag_name || github.ref_name }}
-          files: |
-            dist/amice-android-ndk-${{ matrix.llvm-version[3] }}-*
+          pattern: release-*
+          path: incoming
+          digest-mismatch: error
+      - name: Check the complete platform matrix and publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/publish.py incoming

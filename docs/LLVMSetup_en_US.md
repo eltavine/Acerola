@@ -29,7 +29,7 @@ These are declared features, not a promise of equal validation across versions, 
 
 ## Prerequisites
 
-- Git and [Rust/Cargo](https://rustup.rs/). Repository CI uses Rust 1.89.0; other versions depend on build compatibility.
+- Git and [Rust/Cargo](https://rustup.rs/). Repository CI uses Rust 1.100.1; other versions depend on build compatibility.
 - LLVM development files: `llvm-config`, headers and libraries, plus `clang`, `opt` and `llvm-strings` for the examples.
 - C++ build tools: GCC/Clang on Linux, Xcode Command Line Tools on macOS, or MSVC Build Tools and the Windows SDK on Windows.
 
@@ -41,8 +41,8 @@ cargo --version
 If you have not downloaded the source:
 
 ```text
-git clone https://github.com/fuqiuluo/amice.git
-cd amice
+git clone https://github.com/eltavine/Acerola.git
+cd Acerola
 ```
 
 Run subsequent build commands from the repository root.

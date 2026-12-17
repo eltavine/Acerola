@@ -13,7 +13,7 @@ use amice_plugin::inkwell::module::{Linkage, Module};
 use amice_plugin::inkwell::values::{BasicValue, BasicValueEnum, FunctionValue, GlobalValue};
 use anyhow::{Context, anyhow};
 use log::debug;
-use rand::Rng;
+use rand::RngExt;
 
 #[derive(Default)]
 pub(super) struct SimdXorAlgo {

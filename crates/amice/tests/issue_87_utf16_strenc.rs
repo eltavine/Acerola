@@ -33,7 +33,6 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 #[test]
-#[ignore = "Known failure: issue #87 leaves UTF-16 literals unencrypted"]
 fn test_issue_87_utf16_literal_is_encrypted() {
     ensure_plugin_built();
 

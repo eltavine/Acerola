@@ -8,7 +8,7 @@ use crate::pass_registry::AmicePassFlag;
 use amice_plugin::PipelineParsing;
 use log::{error, info, warn};
 
-#[amice_plugin::plugin(name = "amice", version = "0.1.4", pre_code_gen_callback = pre_code_gen_callback)]
+#[amice_plugin::plugin(name = "amice", version = env!("CARGO_PKG_VERSION"), pre_code_gen_callback = pre_code_gen_callback)]
 fn plugin_registrar(builder: &mut amice_plugin::PassBuilder) {
     if let Err(e) = env_logger::builder().try_init() {
         warn!("amice init logger failed: {e:?}");

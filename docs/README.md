@@ -26,4 +26,4 @@
 
 ## Android NDK note / Android NDK 提示
 
-Most Android failures are not target ABI problems: the official NDK clang can load plugins, but the NDK package does not include the host `libLLVM.so`/`libLLVM.dylib` required by `libamice`. Download the matching host bundle from [AMICE Releases](https://github.com/fuqiuluo/amice/releases) — `amice-android-ndk-r30-linux-x86_64.tar.gz` or `amice-android-ndk-r30-darwin-x86_64.tar.gz`; no Windows host bundle is currently provided — then follow [Android NDK Usage](AndroidNDKSupport_en_US.md) / [Android NDK 使用说明](AndroidNDKSupport_zh_CN.md).
+Most Android failures are not target ABI problems: the official NDK clang can load plugins, but the NDK package does not include the host `libLLVM.so`/`libLLVM.dylib` required by `libamice`. Download the matching host bundle from [AMICE Releases](https://github.com/eltavine/Acerola/releases) — `amice-android-ndk-r30-linux-x86_64.tar.gz` or `amice-android-ndk-r30-darwin-x86_64.tar.gz`; no Windows host bundle is currently provided — then follow [Android NDK Usage](AndroidNDKSupport_en_US.md) / [Android NDK 使用说明](AndroidNDKSupport_zh_CN.md).

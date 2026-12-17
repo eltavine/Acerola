@@ -10,7 +10,7 @@ Do not load a random `libamice.so` with the clang from a plain Android NDK. AMIC
 error: unable to load plugin 'libamice.so': libLLVM.so: cannot open shared object file
 ```
 
-Download the matching Android NDK bundle from [AMICE Releases](https://github.com/fuqiuluo/amice/releases), selecting the file in that release's Assets:
+Download the matching Android NDK bundle from [AMICE Releases](https://github.com/eltavine/Acerola/releases), selecting the file in that release's Assets:
 
 - `amice-android-ndk-r30-linux-x86_64.tar.gz`
 - `amice-android-ndk-r30-darwin-x86_64.tar.gz`

@@ -1,35 +1,14 @@
-name: Linux/macOS Build For Android NDK
+name: Android NDK integration
 
 on:
-  push:
-    branches: [ master ]
-    paths:
-      - '**/*.rs'
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
-      - '**/build.rs'
-      - 'crates/**/cpp/**'
-      - 'crates/amice/tests/c/fixtures/android_ndk/**'
-      - 'scripts/**'
-      - '.github/actions/setup-ndk-clang/**'
-      - 'rust-toolchain*'
-      - '.github/workflows/build-android-ndk.yml'
-      - '.github/workflows/release.yml'
-  pull_request:
-    branches: [ master ]
-    paths:
-      - '**/*.rs'
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
-      - '**/build.rs'
-      - 'crates/**/cpp/**'
-      - 'crates/amice/tests/c/fixtures/android_ndk/**'
-      - 'scripts/**'
-      - '.github/actions/setup-ndk-clang/**'
-      - 'rust-toolchain*'
-      - '.github/workflows/build-android-ndk.yml'
-      - '.github/workflows/release.yml'
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      rust:
+        type: string
+        required: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,35 +20,33 @@ jobs:
       fail-fast: false
       matrix:
         llvm-version:
-#          - ["14", "14-0", "140", "r25c", "r450784d1"]
-#          - ["17", "17-0", "170", "r26d", "r487747e"]
           - ["18", "18-1", "181", "r27d", "r522817d"]
           - ["19", "19-1", "191", "r28c", "r530567e"]
           - ["21", "21-1", "211", "r29", "r563880c"]
           - ["21", "21-1", "211", "r30", "r574158c"]
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     env:
       BUILD_OUTPUT_PATH: target/release
-    
+
     steps:
       - name: Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache Rust Dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
           key: ${{ runner.os }}-cargo-llvm${{ matrix.llvm-version[0] }}-${{ hashFiles('**/Cargo.lock') }}-android-ndk-${{ matrix.llvm-version[3] }}
-          restore-keys: ${{ runner.os }}-cargo-llvm${{ matrix.llvm-version[0] }}-${{ hashFiles('**/Cargo.lock') }}-android-ndk-${{ matrix.llvm-version[3] }}
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: '1.89.0'
+          toolchain: ${{ inputs.rust }}
 
       - name: Install Android NDK Clang
         id: ndk-clang
@@ -77,80 +54,18 @@ jobs:
         with:
           ndk-version: ${{ matrix.llvm-version[3] }}
 
-      - name: Install LLVM and Clang
-        run: |
-          set -euxo pipefail
-
-          env_name="LLVM_SYS_${{ matrix.llvm-version[2] }}_PREFIX"
-          echo "${env_name}=${{ steps.ndk-clang.outputs.clang-path }}" >> "$GITHUB_ENV"
-          echo "${{ steps.ndk-clang.outputs.clang-path }}/bin" >> "$GITHUB_PATH"
-          LLVM_HOME="${{ steps.ndk-clang.outputs.clang-path }}"
-          echo "LLVM_HOME=${LLVM_HOME}" >> "$GITHUB_ENV"
-
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            HOST_DIR="linux-x86"
-            LIB_EXT="so"
-          else
-            # macOS runners can be x86_64 (macos-13) or arm64 (macos-14)
-            HOST_DIR="darwin-x86"
-            LIB_EXT="dylib"
-          fi
-
-          # Prefer lib64 if present, otherwise use lib
-          if [ -d "${LLVM_HOME}/lib64" ]; then
-            LIBDIR="${LLVM_HOME}/lib64"
-          else
-            LIBDIR="${LLVM_HOME}/lib"
-          fi
-          echo "LLVM_LIBDIR=${LIBDIR}" >> "$GITHUB_ENV"
-
-          # Compiler env
-          echo "CC=${LLVM_HOME}/bin/clang" >> "$GITHUB_ENV"
-          echo "CXX=${LLVM_HOME}/bin/clang++" >> "$GITHUB_ENV"
-
-          # OS-specific library search env to avoid DYLD conflicts on macOS
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            echo "LD_LIBRARY_PATH=${LIBDIR}" >> "$GITHUB_ENV"
-            echo "CXXFLAGS=-stdlib=libc++ -I${LLVM_HOME}/include/c++/v1" >> "$GITHUB_ENV"
-            echo "LDFLAGS=-stdlib=libc++ -L${LIBDIR}" >> "$GITHUB_ENV"
-          else
-            # Do NOT export DYLD_LIBRARY_PATH to avoid overriding system libc++/c++abi
-            # Inject rpath for produced artifacts to locate libLLVM at runtime
-            echo "RUSTFLAGS=-C link-args=-Wl,-rpath,${LIBDIR}" >> "$GITHUB_ENV"
-            # Use macOS SDK with NDK clang so standard headers are found
-            SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
-            echo "SDKROOT=${SDKROOT}" >> "$GITHUB_ENV"
-            echo "CFLAGS=-isysroot ${SDKROOT}" >> "$GITHUB_ENV"
-            echo "CXXFLAGS=-isysroot ${SDKROOT} -stdlib=libc++ -I${LLVM_HOME}/include/c++/v1" >> "$GITHUB_ENV"
-            # Baseline deployment target
-            echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-          fi
-
-          # Discover actual libLLVM filename and create a generic symlink under ${LIBDIR}
-          if [ "${LIB_EXT}" = "so" ]; then
-            if [ ! -e "${LIBDIR}/libLLVM.so" ]; then
-              ls -al "${LIBDIR}" || true
-              CANDIDATE=$( (ls "${LIBDIR}"/libLLVM*.so* 2>/dev/null || true) | head -n 1 || true)
-              if [ -n "$CANDIDATE" ]; then
-                ln -s "$CANDIDATE" "${LIBDIR}/libLLVM.so" 2>/dev/null || true
-              fi
-            fi
-          else
-            if [ ! -e "${LIBDIR}/libLLVM.dylib" ]; then
-              ls -al "${LIBDIR}" || true
-              CANDIDATE=$( (ls "${LIBDIR}"/libLLVM*.dylib* 2>/dev/null || true) | head -n 1 || true)
-              if [ -n "$CANDIDATE" ]; then
-                ln -s "$CANDIDATE" "${LIBDIR}/libLLVM.dylib" || true
-              fi
-            fi
-          fi
+      - name: Configure host LLVM
+        env:
+          LLVM_HOME: ${{ steps.ndk-clang.outputs.clang-path }}
+          LLVM_SUFFIX: ${{ matrix.llvm-version[2] }}
+        run: bash scripts/ci/ndk-env.sh
 
       - name: Build libamice (Release)
         run: |
           set -euxo pipefail
           "$LLVM_HOME/bin/llvm-config" --has-rtti
-          cargo build --release --no-default-features --features llvm${{ matrix.llvm-version[1] }},android-ndk
-          
+          cargo build --locked --release --no-default-features --features llvm${{ matrix.llvm-version[1] }},android-ndk
+
           # Determine extension by OS
           if [ "${RUNNER_OS}" = "macOS" ]; then EXT="dylib"; else EXT="so"; fi
 
@@ -169,12 +84,9 @@ jobs:
             ldd "${{ env.BUILD_OUTPUT_PATH }}/libamice.${EXT}" || true
           fi
 
-      - name: Test bundle packaging and wrappers
-        run: python3 -m unittest discover -s scripts/tests -v
-
       - name: Install Android NDK for bundle tests
         id: setup-ndk
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
         with:
           ndk-version: ${{ matrix.llvm-version[3] }}
           add-to-path: false
@@ -198,6 +110,9 @@ jobs:
             --llvm-feature "llvm${{ matrix.llvm-version[1] }}" \
             --clang-revision "${{ matrix.llvm-version[4] }}" \
             --host-tag "$host_tag" --out-dir "$RUNNER_TEMP/ndk-dist"
+          # The package script already copied the NDK. Release disk space before
+          # extracting the archive to test relocation, including paths with spaces.
+          rm -rf "${RUNNER_TEMP:?}/ndk-dist/.staging"
           # Extract into a path with spaces to exercise relocation and quoting.
           extracted="$RUNNER_TEMP/ndk bundle test"
           mkdir -p "$extracted"
@@ -214,52 +129,64 @@ jobs:
 
       - name: Upload Android runtime fixtures
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ndk-${{ matrix.llvm-version[3] }}-runtime-tests
           path: ${{ runner.temp }}/android-test-binaries/
           if-no-files-found: error
-          retention-days: 7
+          overwrite: true
+          retention-days: 1
 
-      - name: Upload Build Artifact (Linux)
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: libamice-linux-x64-android-ndk-${{ matrix.llvm-version[3] }}
-          path: ${{ env.BUILD_OUTPUT_PATH }}/libamice.so
-          retention-days: 30
-          if-no-files-found: error
+      - name: Stage the tested NDK plugin and supported bundles
+        shell: bash
+        env:
+          NDK: ${{ matrix.llvm-version[3] }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            host=macos-arm64; ndk_host=darwin-x86_64; ext=dylib
+          else
+            host=linux-x86_64; ndk_host=linux-x86_64; ext=so
+          fi
+          mkdir -p dist
+          cp "$BUILD_OUTPUT_PATH/libamice.$ext" "dist/libamice-android-ndk-$NDK-$host.$ext"
+          if [[ "$NDK" == r29 || "$NDK" == r30 ]]; then
+            mv "$RUNNER_TEMP/ndk-dist/amice-android-ndk-$NDK-$ndk_host.tar.gz" dist/
+          fi
 
-      - name: Upload Build Artifact (macOS)
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: libamice-macos-x64-android-ndk-${{ matrix.llvm-version[3] }}
-          path: ${{ env.BUILD_OUTPUT_PATH }}/libamice.dylib
-          retention-days: 30
+          name: release-ndk-${{ matrix.llvm-version[3] }}-${{ runner.os }}
+          path: dist/
           if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
 
   android-runtime:
     name: Run NDK ${{ matrix.ndk }} fixtures on Android
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         ndk: [r27d, r28c, r29, r30]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ndk-${{ matrix.ndk }}-runtime-tests
           path: android-test-binaries
+          digest-mismatch: error
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify runtime behavior on Android x86_64
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64

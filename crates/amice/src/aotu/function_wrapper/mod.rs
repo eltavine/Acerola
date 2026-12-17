@@ -11,7 +11,7 @@ use amice_plugin::inkwell::types::BasicTypeEnum;
 use amice_plugin::inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, CallSiteValue, FunctionValue, InstructionOpcode, InstructionValue, ValueKind,
 };
-use rand::Rng;
+use rand::RngExt;
 
 #[amice(
     priority = 1010,

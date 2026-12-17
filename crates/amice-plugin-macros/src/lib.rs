@@ -39,7 +39,7 @@ impl Parse for PluginArgs {
 
 struct ParsedPluginArgs {
     name: String,
-    version: String,
+    version: Expr,
     pre_code_gen_callback: Option<Expr>,
 }
 
@@ -85,7 +85,7 @@ pub fn plugin(attrs: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 fn plugin_impl(attrs: TokenStream, input: TokenStream) -> syn::Result<TokenStream2> {
-    let args = syn::parse_macro_input::parse::<PluginArgs>(attrs)?;
+    let args = syn::parse::<PluginArgs>(attrs)?;
     let ParsedPluginArgs {
         name,
         version,
@@ -100,7 +100,6 @@ fn plugin_impl(attrs: TokenStream, input: TokenStream) -> syn::Result<TokenStrea
     let registrar_name_sys = format_ident!("{}_sys", registrar_name);
 
     let name = name + "\0";
-    let version = version + "\0";
     let pre_code_gen_callback = pre_code_gen_callback
         .map(|callback| quote! { Some(#callback) })
         .unwrap_or_else(|| quote! { None });
@@ -118,7 +117,7 @@ fn plugin_impl(attrs: TokenStream, input: TokenStream) -> syn::Result<TokenStrea
             amice_plugin::PassPluginLibraryInfo {
                 api_version: amice_plugin::get_llvm_plugin_api_version__(),
                 plugin_name: #name.as_ptr(),
-                plugin_version: #version.as_ptr(),
+                plugin_version: concat!(#version, "\0").as_ptr(),
                 plugin_registrar: #registrar_name_sys,
                 #[cfg(any(feature = "llvm22-1", feature = "llvm23-1"))]
                 pre_code_gen_callback: #pre_code_gen_callback,
@@ -145,13 +144,7 @@ fn parse_plugin_args(args: PluginArgs) -> Option<syn::Result<ParsedPluginArgs>> 
                 },
                 other => return Some(Err(Error::new_spanned(other, "expected string literal for `name`"))),
             },
-            "version" => match arg.value {
-                Expr::Lit(expr_lit) => match expr_lit.lit {
-                    Lit::Str(s) => version = Some(s.value()),
-                    other => return Some(Err(Error::new_spanned(other, "expected string literal for `version`"))),
-                },
-                other => return Some(Err(Error::new_spanned(other, "expected string literal for `version`"))),
-            },
+            "version" => version = Some(arg.value),
             "pre_code_gen_callback" => {
                 pre_code_gen_callback = Some(arg.value);
             },
