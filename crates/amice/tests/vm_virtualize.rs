@@ -5293,8 +5293,11 @@ fn test_vm_virtualize_fp_environment_intrinsics_match_baseline() {
     // `llvm.get.fpenv.i32` 只留 4 字节缓冲，fegetenv 越界写会砸掉栈上返回地址
     // （baseline 直接段错误）；fpmode 的 i64 读取含未初始化高位，跨构建不确定。
     // AArch64 只保留安全且确定的子集：rounding、fpenv.i64、reset.fpenv。
+    // Darwin arm64 uses a 16-byte fenv_t. The i64 intrinsic cannot hold it,
+    // so use the rounding/mode fixture for native execution there as well.
+    let use_fpenv_i64 = host_is_aarch64() && !cfg!(target_vendor = "apple");
     let ir_source = output_dir().join("vm_virtualize_fp_environment.input.ll");
-    let ir_fixture = if host_is_aarch64() {
+    let ir_fixture = if use_fpenv_i64 {
         r#"; ModuleID = 'vm_virtualize_fp_environment'
 source_filename = "vm_virtualize_fp_environment.ll"
 
@@ -5375,7 +5378,7 @@ int main(void) {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_success(output);
     let dump = bytecode_dump_for_function(&stderr, "vm_fp_environment");
-    let dump_needles: &[&str] = if host_is_aarch64() {
+    let dump_needles: &[&str] = if use_fpenv_i64 {
         &[
             ": read_rounding ",
             ": write_rounding ",
@@ -5401,7 +5404,7 @@ int main(void) {
     assert_eq!(baseline_output.stdout(), virtualized_output.stdout());
 
     let ir = std::fs::read_to_string(virtualized_ir).expect("virtualized FP environment LLVM IR should be readable");
-    let ir_needles: &[&str] = if host_is_aarch64() {
+    let ir_needles: &[&str] = if use_fpenv_i64 {
         &[
             ".amice.vm.bytecode.vm_fp_environment",
             "handler.write_rounding",

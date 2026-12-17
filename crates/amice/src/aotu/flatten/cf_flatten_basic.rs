@@ -39,10 +39,7 @@ impl FlattenAlgo for FlattenBasic {
         }
 
         for _ in 0..cfg.loop_count {
-            if let Err(err) = do_handle(module, function, cfg.lower_switch) {
-                warn!("(Flatten) function {:?} failed: {}", function.get_name(), err);
-                return Ok(());
-            }
+            do_handle(module, function, cfg.lower_switch)?;
 
             if cfg.skip_big_function && function.count_basic_blocks() > 4096 {
                 break;
@@ -215,10 +212,7 @@ fn do_handle(module: &mut Module<'_>, function: FunctionValue, demote_switch: bo
 
     if demote_switch {
         for terminator in switch {
-            if let Err(e) = demote_switch_to_if(module, function, terminator, false) {
-                warn!("(flatten) failed to demote switch to if: {}", e);
-                continue;
-            }
+            demote_switch_to_if(module, function, terminator, false)?;
         }
     }
 

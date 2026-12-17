@@ -36,6 +36,32 @@ LLVM_SYS_221_PREFIX=/usr/lib64/llvm22 cargo test --release --no-default-features
 
 On Windows, complete the [native opt verification](LLVMSetup_en_US.md#windows) first. See [crates/amice/tests/README.md](../crates/amice/tests/README.md) for the scope of the full test scripts.
 
+## Pass transactions and semantic validation
+
+Each registered Amice pass invocation is a separate module transaction. Global settings and function annotations determine whether a transaction is needed. The entry point verifies the input and clones the materialized module in the same LLVMContext. Only the clone is passed to `do_pass`: even a function-level pass can modify callers and globals. Returning `All` discards the clone. Returning `None` triggers candidate IR verification, checks on target information, existing external symbols and selected ABI attributes, and detection of new direct calling convention mismatches. Only then are cached analyses cleared and the contents of the host Module replaced without changing its address. Never retain function, instruction, metadata or analysis handles across a commit.
+
+A transformation error or a failed check discards the entire candidate, leaving previous successful passes intact. By default the error is logged and compilation continues. `AMICE_VALIDATION_POLICY=error` reports an LLVM error after rollback. Rust panic unwinding drops the candidate; `AMICE_PANIC_POLICY` controls panic handling independently. Rollback covers IR, not files, logs, random state, shared context caches or process crashes.
+
+Set `RUST_LOG=amice::validation=debug` for per-pass integer coverage. The validator compares functions with matching names and types without running target code. It models 1–64 bit integers, selected arithmetic and bitwise operations, constant shifts, comparisons, casts, `select`, `freeze`, branches, `switch` and PHIs. Limits are 8 arguments, 32 blocks, 256 argument and instruction slots, and 32 incoming values or cases per PHI or switch.
+
+| Counter | Meaning |
+| --- | --- |
+| `identical` | The extracted integer programs match; enumeration is unnecessary. This is not IR identity. |
+| `exhaustive` | All concrete inputs were compared within the budget, at most 16 input bits in total. |
+| `sampled` | Larger domains or insufficient enumeration budgets use 64 deterministic probes, not a proof. |
+| `unsupported` | Examples include floating point, memory, pointers, calls, traversed loops, unmodeled poison/undef or unmatched functions. |
+| `budget` | Too little of the per-pass budget of four million estimated interpreter steps remains for probing. |
+
+When the source returns normally but the candidate returns a different value or reaches `unreachable`, diagnostics include the function, input and expected result. Unsupported or over-budget functions do not trigger rollback. Even strict mode does not establish general equivalence. Test more complex semantics separately by differential execution.
+
+Rebuild the release plugin before running fault injection and pipeline tests. The latter use `opt -verify-each` to check rollback after partial changes and continued execution of subsequent passes. Clang at `-O0` and `-O2` compares integer results and atomic memory updates before and after transformation.
+
+```bash
+cargo build --release --locked -p amice
+cargo test --release --locked -p amice --lib validation::
+cargo test --release --locked -p amice --test pass_validation
+```
+
 ---
 
 ## Project Layout

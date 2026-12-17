@@ -7,6 +7,16 @@ use inkwell::module::Module;
 use inkwell::values::{AsValueRef, FunctionValue, GlobalValue};
 
 pub trait ModuleExt<'ctx> {
+    fn emit_error(&self, message: &str);
+    fn is_materialized(&self) -> bool;
+    fn check_candidate(&self, candidate: &Module<'ctx>) -> Result<(), String>;
+    /// Replace this module's IR while retaining its host-owned address.
+    ///
+    /// # Safety
+    /// Both modules must be materialized, verified and in the same context.
+    /// No handles or cached analyses of the original contents may survive.
+    unsafe fn commit_candidate(&mut self, candidate: Module<'ctx>);
+
     fn invalidate_memory_attrs_for_volatile(&mut self);
     fn append_to_global_ctors(&mut self, function: FunctionValue, priority: i32);
 
@@ -25,6 +35,33 @@ pub trait ModuleExt<'ctx> {
 }
 
 impl<'ctx> ModuleExt<'ctx> for Module<'ctx> {
+    fn emit_error(&self, message: &str) {
+        // SAFETY: LLVM consumes the borrowed bytes during the diagnostic call.
+        unsafe { ffi::amice_module_emit_error(self.as_mut_ptr(), message.as_ptr(), message.len()) };
+    }
+
+    fn is_materialized(&self) -> bool {
+        unsafe { ffi::amice_module_is_materialized(self.as_mut_ptr()) }
+    }
+
+    fn check_candidate(&self, candidate: &Module<'ctx>) -> Result<(), String> {
+        // SAFETY: both modules are borrowed for a read-only comparison. The
+        // diagnostic belongs to the LLVM shim and is copied before release.
+        unsafe {
+            let message = ffi::amice_module_check_candidate(self.as_mut_ptr(), candidate.as_mut_ptr());
+            if message.is_null() {
+                return Ok(());
+            }
+            let reason = std::ffi::CStr::from_ptr(message).to_string_lossy().into_owned();
+            ffi::amice_free_string(message);
+            Err(reason)
+        }
+    }
+
+    unsafe fn commit_candidate(&mut self, candidate: Module<'ctx>) {
+        unsafe { ffi::amice_module_commit_candidate(self.as_mut_ptr(), candidate.as_mut_ptr()) };
+    }
+
     fn invalidate_memory_attrs_for_volatile(&mut self) {
         unsafe { ffi::amice_module_invalidate_memory_attrs_for_volatile(self.as_mut_ptr()) }
     }

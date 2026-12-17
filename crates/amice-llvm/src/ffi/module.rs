@@ -2,6 +2,13 @@ use inkwell::llvm_sys::prelude::{LLVMModuleRef, LLVMTypeRef, LLVMValueRef};
 
 #[link(name = "amice-llvm-ffi")]
 unsafe extern "C" {
+    pub(crate) fn amice_module_emit_error(module: LLVMModuleRef, message: *const u8, size: usize);
+    pub(crate) fn amice_module_is_materialized(module: LLVMModuleRef) -> bool;
+    pub(crate) fn amice_module_check_candidate(
+        original: LLVMModuleRef,
+        candidate: LLVMModuleRef,
+    ) -> *mut std::ffi::c_char;
+    pub(crate) fn amice_module_commit_candidate(original: LLVMModuleRef, candidate: LLVMModuleRef);
     pub(crate) fn amice_module_invalidate_memory_attrs_for_volatile(module: LLVMModuleRef);
     #[cfg(any(
         feature = "llvm12-0",

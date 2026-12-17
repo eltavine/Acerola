@@ -67,6 +67,23 @@ fn transform_modes(
     run(&mut cmd);
 }
 
+// These synthetic IR fixtures explicitly exercise the AArch64 floating-point
+// path. Apple Clang reports the same host architecture using the arm64 alias.
+fn floating_point_fixture_triple() -> String {
+    let triple = run(Command::new(tool("clang")).arg("-dumpmachine"));
+    triple.trim().replacen("arm64-apple-", "aarch64-apple-", 1)
+}
+
+fn lto_compiler(level: &str) -> Command {
+    let mut cmd = Command::new(tool("clang"));
+    cmd.args([level, "-flto"]);
+    // Darwin's system linker understands the installed SDK's TAPI stubs.
+    if !cfg!(target_os = "macos") {
+        cmd.arg("-fuse-ld=lld");
+    }
+    cmd
+}
+
 fn fixture(triple: &str) -> (String, Vec<String>) {
     fixture_widths(triple, 1..=128)
 }
@@ -569,7 +586,7 @@ fn preoptimized_ir_and_lto_preserve_results() {
     ensure_plugin_built();
     let dir = output_dir().join("mba-pipelines");
     std::fs::create_dir_all(&dir).unwrap();
-    let triple = run(Command::new(tool("clang")).arg("-dumpmachine")).trim().to_string();
+    let triple = floating_point_fixture_triple();
     let (source, names) = fixture_widths(&triple, [1, 8, 16, 32, 64, 128]);
     let input = dir.join("input.ll");
     let reference = dir.join("reference.ll");
@@ -622,11 +639,8 @@ fn preoptimized_ir_and_lto_preserve_results() {
         assert!(irreducible.contains("metadata !\"round.dynamic\""));
         assert!(!irreducible.contains(" = fadd ") && !irreducible.contains(" = fsub "));
         let exe = dir.join(format!("check-{n}{}", std::env::consts::EXE_SUFFIX));
-        let mut cmd = Command::new(tool("clang"));
-        cmd.args(["-O3", "-flto", "-fuse-ld=lld"])
-            .args([&output, &reference, &main])
-            .arg("-o")
-            .arg(&exe);
+        let mut cmd = lto_compiler("-O3");
+        cmd.args([&output, &reference, &main]).arg("-o").arg(&exe);
         if !cfg!(windows) {
             cmd.arg("-lm");
         }
@@ -764,7 +778,7 @@ fn composite_modes_seed_extremes_and_threads() {
     ensure_plugin_built();
     let dir = output_dir().join("mba-composite");
     std::fs::create_dir_all(&dir).unwrap();
-    let triple = run(Command::new(tool("clang")).arg("-dumpmachine")).trim().to_string();
+    let triple = floating_point_fixture_triple();
     let (source, names) = fixture_widths(&triple, [1, 8, 16, 32]);
     let input = dir.join("input.ll");
     let reference = dir.join("reference.ll");
@@ -823,11 +837,8 @@ fn composite_modes_seed_extremes_and_threads() {
                     usize::from(guard)
                 );
                 let exe = dir.join(format!("check-{expand}-{guard}-{seed}{}", std::env::consts::EXE_SUFFIX));
-                let mut cmd = Command::new(tool("clang"));
-                cmd.args(["-O3", "-flto", "-fuse-ld=lld"])
-                    .args([&optimized, &reference, &main])
-                    .arg("-o")
-                    .arg(&exe);
+                let mut cmd = lto_compiler("-O3");
+                cmd.args([&optimized, &reference, &main]).arg("-o").arg(&exe);
                 if !cfg!(windows) {
                     cmd.arg("-lm");
                 }
@@ -879,7 +890,7 @@ fn carriers_follow_live_data_across_all_scales() {
     ensure_plugin_built();
     let dir = output_dir().join("mba-live-carriers");
     std::fs::create_dir_all(&dir).unwrap();
-    let triple = run(Command::new(tool("clang")).arg("-dumpmachine")).trim().to_string();
+    let triple = floating_point_fixture_triple();
     let input = dir.join("probe.ll");
     let output = dir.join("transformed.ll");
     std::fs::write(
@@ -967,11 +978,8 @@ int main(void) {
             .arg("-o")
             .arg(&optimized));
         let exe = optimized.with_extension(std::env::consts::EXE_EXTENSION);
-        let mut cmd = Command::new(tool("clang"));
-        cmd.args(["-O2", "-flto", "-fuse-ld=lld"])
-            .args([&optimized, &main])
-            .arg("-o")
-            .arg(&exe);
+        let mut cmd = lto_compiler("-O2");
+        cmd.args([&optimized, &main]).arg("-o").arg(&exe);
         if !cfg!(windows) {
             cmd.arg("-lm");
         }

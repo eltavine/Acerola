@@ -2,7 +2,7 @@
 
 use crate::config::{Config, DelayOffsetLoadingConfig};
 use crate::pass_registry::{AmiceFunctionPass, AmicePass, AmicePassFlag};
-use amice_llvm::inkwell2::{BuilderExt, FunctionExt, InstructionExt, LLVMValueRefExt, VerifyResult};
+use amice_llvm::inkwell2::{BuilderExt, FunctionExt, InstructionExt, LLVMValueRefExt};
 use amice_llvm::ptr_type;
 use amice_macro::amice;
 use amice_plugin::inkwell::AddressSpace;
@@ -94,45 +94,21 @@ impl AmicePass for DelayOffsetLoading {
                 };
 
                 builder.position_before(&gep_inst);
-                let Ok(offset_value) =
-                    builder.build_load2(i64_type, global_offset_value.as_pointer_value(), "offset_val")
-                else {
-                    error!("load global_offset_value failed");
-                    continue;
-                };
+                let offset_value =
+                    builder.build_load2(i64_type, global_offset_value.as_pointer_value(), "offset_val")?;
                 if let Some(load_inst) = offset_value.as_instruction_value() {
-                    let _ = load_inst.set_volatile(true);
+                    load_inst.set_volatile(true)?;
                 }
                 let mut offset_value = offset_value.into_int_value();
-
                 if cfg.xor_offset {
                     offset_value =
-                        match builder.build_xor(offset_value, i64_type.const_int(xor_key, false), "offset_val_no_xor") {
-                            Ok(value) => value,
-                            Err(e) => {
-                                error!("xor offset value failed: {}", e);
-                                continue;
-                            },
-                        }
+                        builder.build_xor(offset_value, i64_type.const_int(xor_key, false), "offset_val_no_xor")?;
                 }
-
-                let Ok(ptr) = builder.build_bit_cast(struct_ptr.into_pointer_value(), i8_ptr, "st_ptr_as_i8_ptr")
-                else {
-                    error!("bit cast struct_ptr to i8_ptr failed");
-                    continue;
-                };
-                let Ok(gep) =
-                    builder.build_gep2(i8_type, ptr.into_pointer_value(), &[offset_value], "st_ptr_to_gep_ptr")
-                else {
-                    error!("gep failed");
-                    continue;
-                };
-                let Ok(ptr) =
-                    builder.build_bit_cast(gep, gep_inst.get_type().into_pointer_type(), "gep_ptr_to_gep_ty_ptr")
-                else {
-                    error!("bit cast gep to gep_inst.get_type() failed");
-                    continue;
-                };
+                let ptr = builder.build_bit_cast(struct_ptr.into_pointer_value(), i8_ptr, "st_ptr_as_i8_ptr")?;
+                let gep =
+                    builder.build_gep2(i8_type, ptr.into_pointer_value(), &[offset_value], "st_ptr_to_gep_ptr")?;
+                let ptr =
+                    builder.build_bit_cast(gep, gep_inst.get_type().into_pointer_type(), "gep_ptr_to_gep_ty_ptr")?;
                 let ptr = (ptr.as_value_ref() as LLVMValueRef).into_instruction_value();
 
                 gep_inst.replace_all_uses_with(&ptr);
@@ -144,9 +120,6 @@ impl AmicePass for DelayOffsetLoading {
                 continue;
             }
             executed = true;
-            if let VerifyResult::Broken(err) = function.verify_function() {
-                warn!("function {:?} is broken: {}", function.get_name(), err);
-            }
         }
 
         if !executed {

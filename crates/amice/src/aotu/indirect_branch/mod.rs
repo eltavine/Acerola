@@ -181,8 +181,7 @@ impl AmicePass for IndirectBranch {
                     };
 
                 let Some(indirect_branch_table) = indirect_branch_table else {
-                    warn!("indirect branch table is None?");
-                    continue;
+                    anyhow::bail!("missing indirect branch table");
                 };
 
                 let builder = ctx.create_builder();
@@ -199,17 +198,13 @@ impl AmicePass for IndirectBranch {
                 // 获取一下下标，如果是条件跳转，就把i8扩展成i32就好了
                 let index = if is_conditional {
                     let cond = br_inst.get_operand(0).unwrap().value().unwrap().into_int_value();
-                    builder
-                        .build_int_z_extend(cond, i32_type, "")
-                        .map_err(|e| warn!("build_int_z_extend failed: {e}"))
-                        .ok()
+                    builder.build_int_z_extend(cond, i32_type, "")?
                 } else {
                     let index = non_entry_bb_addrs_refs
                         .iter()
                         .position(|&x| x == future_branches_address[0]);
                     let Some(mut index) = index else {
-                        warn!("index is None, skipping this branch, branch: {br_inst:?}");
-                        continue;
+                        anyhow::bail!("missing branch index for {br_inst:?}");
                     };
 
                     // 加密下标
@@ -221,58 +216,30 @@ impl AmicePass for IndirectBranch {
                         let key_index = index % xor_key.len();
                         index ^= xor_key[key_index] as usize;
                         let enc_index = i32_type.const_int(index as u64, false);
-                        let key_gep = builder
-                            .build_in_bounds_gep2(
-                                xor_key_table.get_value_type().into_array_type(),
-                                xor_key_table.as_pointer_value(),
-                                &[const_zero, i32_type.const_int(key_index as u64, false)],
-                                "",
-                            )
-                            .map_err(|e| error!("build gep_index failed: {e}"))
-                            .expect("build gep_index failed");
+                        let key_gep = builder.build_in_bounds_gep2(
+                            xor_key_table.get_value_type().into_array_type(),
+                            xor_key_table.as_pointer_value(),
+                            &[const_zero, i32_type.const_int(key_index as u64, false)],
+                            "",
+                        )?;
 
                         let key_val = builder
-                            .build_load2(i32_type, key_gep, "IndirectBranchingKey")
-                            .map_err(|e| error!("build load failed: {e}"))
-                            .expect("build load failed")
+                            .build_load2(i32_type, key_gep, "IndirectBranchingKey")?
                             .into_int_value();
 
-                        builder
-                            .build_xor(enc_index, key_val, "IndirectBranchingKey")
-                            .map_err(|e| error!("build xor failed: {e}"))
-                            .expect("build xor failed")
+                        builder.build_xor(enc_index, key_val, "IndirectBranchingKey")?
                     } else {
                         i32_type.const_int(index as u64, false)
                     }
-                    .into()
                 };
-                let Some(index) = index else {
-                    warn!("index is None, skipping this branch, branch: {br_inst:?}");
-                    continue;
-                };
-                let Ok(gep) = builder
-                    .build_in_bounds_gep2(
-                        indirect_branch_table.get_value_type().into_array_type(),
-                        indirect_branch_table.as_pointer_value(),
-                        &[const_zero, index],
-                        "",
-                    )
-                    .map_err(|e| error!("build gep_index failed: {e}"))
-                else {
-                    panic!("build gep_index failed, this should never happen");
-                };
-                let Ok(loaded_address) = builder
-                    .build_load2(ptr_type, gep, "IndirectBranchingTargetAddress")
-                    .map_err(|e| error!("build load failed: {e}"))
-                else {
-                    panic!("build load failed, this should never happen");
-                };
-                let Ok(mut indir_br) = builder
-                    .build_indirect_branch(loaded_address.as_basic_value_enum(), &successors)
-                    .map_err(|e| error!("build indirect branch failed: {e}"))
-                else {
-                    panic!("build indirect branch failed, this should never happen");
-                };
+                let gep = builder.build_in_bounds_gep2(
+                    indirect_branch_table.get_value_type().into_array_type(),
+                    indirect_branch_table.as_pointer_value(),
+                    &[const_zero, index],
+                    "",
+                )?;
+                let loaded_address = builder.build_load2(ptr_type, gep, "IndirectBranchingTargetAddress")?;
+                builder.build_indirect_branch(loaded_address.as_basic_value_enum(), &successors)?;
 
                 if self.default_config.flags.contains(IndirectBranchFlags::DummyBlock) {
                     let max_chain_num = if self
@@ -300,10 +267,7 @@ impl AmicePass for IndirectBranch {
                             emit_dummy_junk(&builder, i32_type);
                         }
 
-                        builder
-                            .build_indirect_branch(target, &[cur_dummy_block])
-                            .map_err(|e| error!("build indirect branch failed: {e}"))
-                            .expect("build indirect branch failed");
+                        builder.build_indirect_branch(target, &[cur_dummy_block])?;
                         cur_dummy_block = dummy_block;
                     }
 
@@ -314,28 +278,16 @@ impl AmicePass for IndirectBranch {
                                 goal_dummy_block, // 新前驱块
                             );
                         } else {
-                            warn!("branch: {br_inst:?}, parent is None");
+                            anyhow::bail!("missing parent of branch {br_inst:?}");
                         }
                     }
 
                     builder.position_before(&br_inst);
                     let target = unsafe { cur_dummy_block.get_address().unwrap().as_basic_value_enum() };
-                    indir_br = builder
-                        .build_indirect_branch(target, &[cur_dummy_block])
-                        .map_err(|e| error!("build_indirect_branch failed: {e}"))
-                        .expect("build_indirect_branch failed");
+                    builder.build_indirect_branch(target, &[cur_dummy_block])?;
                 }
 
-                // if let Some(old_pred) = br_inst.get_parent()
-                //     && let Some(new_pred) = indir_br.get_parent() {
-                //     debug!("old_pred: {old_pred:?}, new_pred: {new_pred:?}");
-                // }
-
                 br_inst.erase_from_basic_block();
-            }
-
-            if function.verify_function_bool() {
-                warn!("function {:?} verify failed", function.get_name());
             }
         }
 

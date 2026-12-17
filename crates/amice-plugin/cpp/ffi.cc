@@ -395,6 +395,11 @@ auto passBuilderAddFunctionPipelineParsingCallback(
       });
 }
 
+// Destroy analyses (including inner analysis proxies) while the old IR is live.
+void amiceClearModuleAnalyses(llvm::ModuleAnalysisManager &AM, llvm::Module &M) {
+  AM.clear(M, M.getName());
+}
+
 auto modulePassManagerAddPass(llvm::ModulePassManager &PassManager,
                               Pass<ModuleIR>::DataPtr PassData,
                               Pass<ModuleIR>::DataDeleter Deleter,

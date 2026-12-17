@@ -120,7 +120,7 @@ impl AmicePass for FunctionWrapper {
                         debug!("call instruction was not wrapped (filtered out)");
                     },
                     Err(e) => {
-                        error!("failed to handle call instruction: {}", e);
+                        return Err(e);
                     },
                 }
             }

@@ -141,7 +141,8 @@ pub fn amice(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     }
 
-    let input_struct = if flag_value.to_string().contains("FunctionLevel") {
+    let function_level = flag_value.to_string().contains("FunctionLevel");
+    let input_struct = if function_level {
         quote! {
             #input_struct
 
@@ -157,6 +158,21 @@ pub fn amice(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     } else {
         input_struct.to_token_stream()
+    };
+
+    let active = if function_level {
+        quote! {
+            // An annotation can override a disabled global default. Only inspect
+            // the original here, without retaining handles across a commit.
+            let global = self.default_config.enable && !<Self as crate::pass_registry::AmicePass>::ANNOTATION_ONLY;
+            let active = global || (module.get_global("llvm.global.annotations").is_some() &&
+                module.get_functions().any(|function| {
+                    <Self as crate::pass_registry::AmiceFunctionPass>::parse_function_annotations(self, module, function)
+                        .map_or(true, |cfg| cfg.enable)
+                }));
+        }
+    } else {
+        quote! { let active = self.default_config.enable; }
     };
 
     let expanded = quote! {
@@ -175,29 +191,16 @@ pub fn amice(args: TokenStream, input: TokenStream) -> TokenStream {
         impl amice_plugin::LlvmModulePass for #struct_name {
             fn run_pass(&self, module: &mut amice_plugin::inkwell::module::Module<'_>, _manager: &amice_plugin::ModuleAnalysisManager) -> amice_plugin::PreservedAnalyses {
                 let name = <#struct_name as crate::pass_registry::AmicePassMetadata>::name();
-                let flag = <#struct_name as crate::pass_registry::AmicePassMetadata>::flag();
-
-                let result = match self.do_pass(module) {
-                    Ok(analyses) => analyses,
-                    Err(e) => {
-                        log::error!("({}) do_pass failed: {}", name, e);
-                        amice_plugin::PreservedAnalyses::All
-                    }
-                };
-
-                match result {
-                    amice_plugin::PreservedAnalyses::None => log::info!("({}) pass done", name),
-                    _ => {}
-                };
-
-                result
+                #active
+                if !active { return amice_plugin::PreservedAnalyses::All; }
+                crate::validation::run(name, module, _manager, |candidate| self.do_pass(candidate))
             }
         }
 
         #[ctor::ctor]
         fn #reg_fn_ident() {
             fn installer(cfg: &crate::config::Config, manager: &mut amice_plugin::ModulePassManager, flag: crate::pass_registry::AmicePassFlag) -> bool {
-                let allowed_flag = #flag_value;
+                let allowed_flag = <#struct_name as crate::pass_registry::AmicePassMetadata>::flag();
                 if !allowed_flag.contains(flag) {
                     return false;
                 }

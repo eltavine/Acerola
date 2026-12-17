@@ -3,7 +3,7 @@ mod pointer_chain;
 use crate::aotu::alias_access::pointer_chain::PointerChainAlgo;
 use crate::config::{AliasAccessConfig, AliasAccessMode, Config};
 use crate::pass_registry::{AmiceFunctionPass, AmicePass, AmicePassFlag, AmicePassMetadata};
-use amice_llvm::inkwell2::{FunctionExt, VerifyResult};
+use amice_llvm::inkwell2::FunctionExt;
 use amice_macro::amice;
 use amice_plugin::inkwell::module::Module;
 use amice_plugin::inkwell::values::{FunctionValue, InstructionOpcode};
@@ -67,19 +67,8 @@ impl AmicePass for AliasAccess {
                 AliasAccessMode::PointerChain => Box::new(PointerChainAlgo::default()),
             };
 
-            if let Err(e) = algo.initialize(&cfg) {
-                error!("failed to initialize: {}", e);
-                return Ok(PreservedAnalyses::All);
-            }
-
-            if let Err(e) = algo.do_alias_access(&cfg, module, function) {
-                error!("failed to do alias access: {}", e);
-                return Ok(PreservedAnalyses::All);
-            }
-
-            if let VerifyResult::Broken(e) = function.verify_function() {
-                warn!("function {:?} verify failed: {}", function.get_name(), e);
-            }
+            algo.initialize(&cfg)?;
+            algo.do_alias_access(&cfg, module, function)?;
         }
 
         Ok(PreservedAnalyses::None)

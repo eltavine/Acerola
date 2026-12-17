@@ -5,7 +5,7 @@ use crate::aotu::flatten::cf_flatten_basic::FlattenBasic;
 use crate::aotu::flatten::cf_flatten_dominator::FlattenDominator;
 use crate::config::{Config, FlattenConfig, FlattenMode};
 use crate::pass_registry::{AmiceFunctionPass, AmicePass, AmicePassFlag};
-use amice_llvm::inkwell2::{BasicBlockExt, FunctionExt, VerifyResult, is_branch_opcode};
+use amice_llvm::inkwell2::{BasicBlockExt, FunctionExt, is_branch_opcode};
 use amice_macro::amice;
 use amice_plugin::inkwell::basic_block::BasicBlock;
 use amice_plugin::inkwell::module::Module;
@@ -57,19 +57,8 @@ impl AmicePass for Flatten {
                 FlattenMode::Basic => Box::new(FlattenBasic::default()),
                 FlattenMode::DominatorEnhanced => Box::new(FlattenDominator::default()),
             };
-            if let Err(e) = algo.initialize(&cfg, module) {
-                error!("initialize failed: {}", e);
-                continue;
-            }
-
-            if let Err(e) = algo.do_flatten(&cfg, module, function) {
-                error!("do_flatten failed: {}", e);
-                continue;
-            }
-
-            if let VerifyResult::Broken(e) = function.verify_function() {
-                warn!("function {:?} verify failed: {}", function.get_name(), e);
-            }
+            algo.initialize(&cfg, module)?;
+            algo.do_flatten(&cfg, module, function)?;
         }
 
         Ok(PreservedAnalyses::None)

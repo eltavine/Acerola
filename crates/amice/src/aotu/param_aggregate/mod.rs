@@ -1,6 +1,6 @@
 use crate::config::{Config, ParamAggregateConfig};
 use crate::pass_registry::{AmiceFunctionPass, AmicePass, AmicePassFlag};
-use amice_llvm::inkwell2::{BuilderExt, CallInst, FunctionExt, InstructionExt, LLVMValueRefExt, VerifyResult};
+use amice_llvm::inkwell2::{BuilderExt, CallInst, FunctionExt, InstructionExt, LLVMValueRefExt};
 use amice_macro::amice;
 use amice_plugin::PreservedAnalyses;
 use amice_plugin::inkwell::AddressSpace;
@@ -71,26 +71,15 @@ impl AmicePass for ParamAggregate {
                 continue;
             }
 
-            match create_param_aggregated_function(module, call_function) {
-                Err(e) => {
-                    if log_enabled!(log::Level::Debug) {
-                        warn!("failed handle_function {}", e);
-                    }
-                },
-                Ok(new_function) => {
-                    if let VerifyResult::Broken(msg) = new_function.function.verify_function() {
-                        error!("failed verify_function {}", msg);
-                    }
-
-                    param_aggregated_functions.insert(call_function, new_function);
-                },
+            if let Some(new_function) = create_param_aggregated_function(module, call_function)? {
+                param_aggregated_functions.insert(call_function, new_function);
             }
         }
 
-        if let Err(e) = replace_function_call(module, call_instructions, param_aggregated_functions) {
-            error!("failed replace_function_call {}", e);
+        if param_aggregated_functions.is_empty() {
+            return Ok(PreservedAnalyses::All);
         }
-
+        replace_function_call(module, call_instructions, param_aggregated_functions)?;
         Ok(PreservedAnalyses::None)
     }
 }
@@ -214,33 +203,24 @@ impl<'a> ParamAggregatedFunction<'a> {
 fn create_param_aggregated_function<'a>(
     module: &mut Module<'a>,
     function: FunctionValue<'a>,
-) -> anyhow::Result<ParamAggregatedFunction<'a>> {
+) -> anyhow::Result<Option<ParamAggregatedFunction<'a>>> {
     if function.is_inline_marked() || function.is_llvm_function() || function.is_undef_function() {
-        return Err(anyhow!(
-            "function is inline marked or llvm function or undef function: {:?}",
-            function.get_name()
-        ));
+        return Ok(None);
     }
 
     if function.count_params() <= 1 {
-        return Err(anyhow!(
-            "function param count is less than 2: {:?}",
-            function.get_name()
-        ));
+        return Ok(None);
     }
 
     if function.get_type().is_var_arg() {
-        return Err(anyhow!("function is var arg: {:?}", function.get_name()));
+        return Ok(None);
     }
 
     // A pointer-based aggregate wrapper necessarily reads its argument
     // record. Wrapping a memory(none)/readnone function would make the old
     // call-site memory contract false, so leave such functions unchanged.
     if has_no_memory_effects(function.attributes(AttributeLoc::Function)) {
-        return Err(anyhow!(
-            "function has no memory effects and cannot use a pointer aggregate: {:?}",
-            function.get_name()
-        ));
+        return Ok(None);
     }
 
     // These attributes impose call-site constraints that cannot safely be
@@ -259,10 +239,7 @@ fn create_param_aggregated_function<'a>(
                 continue;
             }
             if unsupported_param_attr_ids.contains(&attr.get_enum_kind_id()) {
-                return Err(anyhow!(
-                    "function has an unsupported ABI parameter attribute: {:?}",
-                    function.get_name()
-                ));
+                return Ok(None);
             }
         }
     }
@@ -278,9 +255,6 @@ fn create_param_aggregated_function<'a>(
 
     for (index, param) in function.get_params().iter().enumerate() {
         let typ = param.get_type();
-        // if !typ.is_sized() {
-        //     return Err(anyhow!("param type is not sized"));
-        // }
         if let Some(size_int) = typ.size_of()
             && let Some(size) = size_int.get_zero_extended_constant()
         {
@@ -290,11 +264,7 @@ fn create_param_aggregated_function<'a>(
     }
 
     if struct_size > MAX_STRUCT_SIZE as u64 {
-        return Err(anyhow!(
-            "struct size is too large: {} bytes: {:?}",
-            struct_size,
-            function.get_name()
-        ));
+        return Ok(None);
     }
 
     for _ in 0..rand::random_range(0..(struct_types.len() * 2 + 1)) {
@@ -312,10 +282,10 @@ fn create_param_aggregated_function<'a>(
     let struct_type = ctx.struct_type(&field_types, false);
 
     let function_type = function.get_type();
-    let aggregated_function_type = function_type
-        .get_return_type()
-        .ok_or(anyhow!("failed get return type: {:?}", function.get_name()))?
-        .fn_type(&[struct_type.ptr_type(AddressSpace::default()).into()], false);
+    let Some(return_type) = function_type.get_return_type() else {
+        return Ok(None);
+    };
+    let aggregated_function_type = return_type.fn_type(&[struct_type.ptr_type(AddressSpace::default()).into()], false);
 
     // Keep the aggregate ABI behind a noinline wrapper. Calling the original
     // function avoids the C++ CloneFunctionInto API, whose symbol is not
@@ -383,5 +353,5 @@ fn create_param_aggregated_function<'a>(
         param_aggregated_function.add_arg_index(*arg_index, index);
     }
 
-    Ok(param_aggregated_function)
+    Ok(Some(param_aggregated_function))
 }

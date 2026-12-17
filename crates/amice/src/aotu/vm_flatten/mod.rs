@@ -73,9 +73,7 @@ impl AmicePass for VmFlatten {
                 continue;
             }
 
-            if let Err(err) = do_handle(&cfg, module, function) {
-                error!("failed to handle function: {:?}, err = {err:#}", function.get_name());
-            }
+            do_handle(&cfg, module, function)?;
             has_executed = true;
         }
 

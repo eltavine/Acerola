@@ -27,6 +27,8 @@ use std::collections::HashSet;
 pub struct CustomCallingConv {}
 
 impl AmicePass for CustomCallingConv {
+    const ANNOTATION_ONLY: bool = true;
+
     fn init(&mut self, cfg: &Config, _flag: AmicePassFlag) {
         self.default_config = cfg.custom_calling_conv.clone();
     }
@@ -54,13 +56,7 @@ impl AmicePass for CustomCallingConv {
             {
                 continue;
             }
-            let cfg = match self.parse_function_annotations(module, function) {
-                Ok(cfg) => cfg,
-                Err(err) => {
-                    warn!("skipping {:?}: {err}", function.get_name());
-                    continue;
-                },
-            };
+            let cfg = self.parse_function_annotations(module, function)?;
             if !cfg.enable || has_abi_constraints(function) {
                 continue;
             }

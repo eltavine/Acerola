@@ -6,7 +6,7 @@ use crate::aotu::string_encryption::simd_xor::SimdXorAlgo;
 use crate::aotu::string_encryption::xor::XorAlgo;
 use crate::config::{Config, StringAlgorithm, StringDecryptTiming, StringEncryptionConfig};
 use crate::pass_registry::{AmicePass, AmicePassFlag};
-use amice_llvm::inkwell2::{BasicBlockExt, BuilderExt, FunctionExt, LLVMValueRefExt, VerifyResult};
+use amice_llvm::inkwell2::{BasicBlockExt, BuilderExt, LLVMValueRefExt};
 use amice_macro::amice;
 use amice_plugin::inkwell::llvm_sys::comdat::LLVMSetComdat;
 use amice_plugin::inkwell::llvm_sys::core::{
@@ -61,22 +61,8 @@ impl AmicePass for StringEncryption {
             StringAlgorithm::SimdXor => Box::new(SimdXorAlgo::default()),
         };
 
-        if let Err(err) = algo.initialize(&self.default_config, module) {
-            error!("initialize failed: {}", err);
-            return Ok(PreservedAnalyses::All);
-        }
-
-        if let Err(err) = algo.do_string_encrypt(&self.default_config, module) {
-            error!("do_string_encrypt failed: {}", err);
-            return Ok(PreservedAnalyses::All);
-        }
-
-        for x in module.get_functions() {
-            if let VerifyResult::Broken(err) = x.verify_function() {
-                error!("function {:?} verify failed: {}", x.get_name(), err);
-            }
-        }
-
+        algo.initialize(&self.default_config, module)?;
+        algo.do_string_encrypt(&self.default_config, module)?;
         Ok(PreservedAnalyses::None)
     }
 }

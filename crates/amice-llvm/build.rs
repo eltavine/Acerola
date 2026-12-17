@@ -15,6 +15,7 @@ fn main() {
     let mut build = amice_build_support::cxx_build(&probe);
     build
         .file("cpp/module.cc")
+        .file("cpp/transaction.cc")
         .file("cpp/function.cc")
         .file("cpp/basic_block.cc")
         .file("cpp/instruction.cc")

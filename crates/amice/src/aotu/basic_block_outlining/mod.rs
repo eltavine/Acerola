@@ -2,7 +2,7 @@ use crate::config::BasicBlockOutliningConfig;
 use crate::config::Config;
 use crate::pass_registry::{AmiceFunctionPass, AmicePass, AmicePassFlag};
 use amice_llvm::code_extractor::CodeExtractor;
-use amice_llvm::inkwell2::{FunctionExt, InstructionExt, VerifyResult};
+use amice_llvm::inkwell2::{FunctionExt, InstructionExt};
 use amice_macro::amice;
 use amice_plugin::PreservedAnalyses;
 use amice_plugin::inkwell::attributes::{Attribute, AttributeLoc};
@@ -53,17 +53,16 @@ impl AmicePass for BasicBlockOutlining {
             return Ok(PreservedAnalyses::All);
         }
 
+        let mut changed = false;
         for (function, cfg) in functions {
-            if let Err(e) = do_outline(module, function, cfg.max_extractor_size) {
-                error!("outline func {:?} failed: {}", function.get_name(), e);
-            }
-
-            if let VerifyResult::Broken(e) = function.verify_function() {
-                error!("function {:?} verify failed: {}", function.get_name(), e);
-            }
+            changed |= do_outline(module, function, cfg.max_extractor_size)?;
         }
 
-        Ok(PreservedAnalyses::None)
+        Ok(if changed {
+            PreservedAnalyses::None
+        } else {
+            PreservedAnalyses::All
+        })
     }
 }
 
@@ -71,7 +70,7 @@ fn do_outline<'a>(
     module: &mut Module<'_>,
     function: FunctionValue<'a>,
     max_extractor_size: usize,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut bbs = function
         .get_basic_blocks()
         .iter()
@@ -89,7 +88,7 @@ fn do_outline<'a>(
         .collect::<Vec<_>>();
 
     if bbs.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
     bbs.sort_unstable_by_key(|bb| std::cmp::Reverse(bb.0));
@@ -106,6 +105,7 @@ fn do_outline<'a>(
         );
     }
 
+    let mut changed = false;
     for (_, bb) in bbs {
         let tmp_bbs = vec![bb];
         let Some(ce) = CodeExtractor::new(&tmp_bbs) else {
@@ -117,15 +117,16 @@ fn do_outline<'a>(
         }
 
         if let Some(new_function) = ce.extract_code_region(function) {
+            changed = true;
             let ctx = module.get_context();
             let noinline_attr = ctx.create_enum_attribute(Attribute::get_named_enum_kind_id("noinline"), 0);
             new_function.add_attribute(AttributeLoc::Function, noinline_attr);
         } else {
-            warn!("failed to extract code region from function {:?}", function.get_name());
+            anyhow::bail!("failed to extract code region from function {:?}", function.get_name());
         }
     }
 
-    Ok(())
+    Ok(changed)
 }
 
 /// `llvm.stacksave`/`llvm.stackrestore` 读写的是"当前函数"的动态栈帧；CodeExtractor

@@ -11,8 +11,9 @@ Global precedence is **environment > config file > defaults**. Passes supporting
 | Variable | Description | Default |
 | --- | --- | --- |
 | `AMICE_PANIC_POLICY` | Policy when a pass panics: `skip` — log a warning and skip that pass; the module keeps compiling without that obfuscation (fail-open). `abort` — abort the build immediately (fail-closed, for security-sensitive builds). The original panic details (location and backtrace hint) are always printed to stderr. | `skip` |
+| `AMICE_VALIDATION_POLICY` | On a transformation error, failed IR/ABI check or integer counterexample, `skip` discards all changes from that pass and logs an error. `error` reports an LLVM error after rollback. Uncovered functions are not failures. | `skip` |
 
-Note: this policy only covers Rust panics inside a pass. LLVM verifier failures (e.g. broken module) still abort the build.
+The two policies are independent. To fail builds on detected errors and panics, set both `AMICE_VALIDATION_POLICY=error` and `AMICE_PANIC_POLICY=abort`. Transactions cannot recover from fatal LLVM errors or process crashes. See [development notes](Development_en_US.md#pass-transactions-and-semantic-validation) for coverage and limitations.
 
 ## Support Matrix
 

@@ -11,8 +11,9 @@
 | 变量名 | 说明 | 默认值 |
 | --- | --- | --- |
 | `AMICE_PANIC_POLICY` | Pass 内部 panic 时的策略：`skip` —— 告警并跳过该 Pass，模块继续编译（混淆缺失，构建不中断，fail-open）；`abort` —— 立即中止构建（fail-closed，安全敏感构建适用）。panic 的原始信息（位置与 backtrace 提示）始终输出到 stderr 便于报障。 | `skip` |
+| `AMICE_VALIDATION_POLICY` | 变换返回错误、IR/ABI 检查失败或发现整数反例时，`skip` 丢弃本次 Pass 的全部改动并记录错误，`error` 在回滚后向 LLVM 报错。未覆盖的函数不视为失败。 | `skip` |
 
-说明：该策略只影响 Pass 内部的 Rust panic；LLVM 自身的校验失败（如 Broken module）仍会中断构建。
+两项策略独立。若构建不得忽略已检测到的失败，请同时设置 `AMICE_VALIDATION_POLICY=error` 和 `AMICE_PANIC_POLICY=abort`。事务不能恢复 LLVM 致命错误或进程崩溃。覆盖统计与限制见 [开发文档](Development_zh_CN.md#pass-事务与语义验证)。
 
 ## 支持矩阵
 

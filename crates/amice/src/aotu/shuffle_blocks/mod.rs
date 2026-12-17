@@ -33,13 +33,11 @@ impl AmicePass for ShuffleBlocks {
                 continue;
             }
 
-            if function.count_basic_blocks() <= 1 {
+            if function.count_basic_blocks() <= 3 {
                 continue;
             }
 
-            if let Err(e) = handle_function(function, cfg.flags) {
-                error!("failed to shuffle basic blocks: {}", e);
-            }
+            handle_function(function, cfg.flags)?;
             executed = true;
         }
 
@@ -53,9 +51,6 @@ impl AmicePass for ShuffleBlocks {
 
 fn handle_function(function: FunctionValue<'_>, flags: ShuffleBlocksFlags) -> anyhow::Result<()> {
     let mut blocks = function.get_basic_blocks();
-    if blocks.is_empty() || blocks.len() <= 3 {
-        return Ok(());
-    }
 
     let entry_block = function
         .get_entry_block()
@@ -76,16 +71,9 @@ fn handle_function(function: FunctionValue<'_>, flags: ShuffleBlocksFlags) -> an
         for i in (1..blocks.len()).rev() {
             let j = rand::random_range(0..=i);
             if i != j {
-                // Move block at index i after block at index j
-                // Get the next block after blocks[j] to use as insertion point
-                let insert_after = if j < blocks.len() - 1 { Some(blocks[j]) } else { None };
-
-                if let Some(after_block) = insert_after {
-                    let _ = blocks[i].move_after(after_block);
-                } else {
-                    // Move to end if j is the last block
-                    let _ = blocks[i].move_after(blocks[j]);
-                }
+                blocks[i]
+                    .move_after(blocks[j])
+                    .map_err(|_| anyhow::anyhow!("failed to move block"))?;
             }
         }
     }
@@ -95,7 +83,9 @@ fn handle_function(function: FunctionValue<'_>, flags: ShuffleBlocksFlags) -> an
         // Move blocks from back to front to reverse the order
         for i in (1..blocks.len()).rev() {
             let first_block = blocks[0];
-            let _ = blocks[i].move_before(first_block);
+            blocks[i]
+                .move_before(first_block)
+                .map_err(|_| anyhow::anyhow!("failed to reverse blocks"))?;
         }
     }
 
@@ -104,12 +94,10 @@ fn handle_function(function: FunctionValue<'_>, flags: ShuffleBlocksFlags) -> an
         if !blocks.is_empty() {
             let first_block = blocks[0];
             let last_block = blocks[blocks.len() - 1];
-            let _ = first_block.move_after(last_block);
+            first_block
+                .move_after(last_block)
+                .map_err(|_| anyhow::anyhow!("failed to rotate blocks"))?;
         }
-    }
-
-    if function.verify_function_bool() {
-        warn!("function {:?} is not verified", function.get_name());
     }
 
     Ok(())

@@ -137,9 +137,7 @@ impl AmicePass for CloneFunction {
                     call_func.get_name(),
                     args.len()
                 );
-                if let Err(e) = do_replace_call_with_call_to_specialized_function(module, inst, call_func, args) {
-                    error!("failed to replace call with specialized function: {}", e);
-                }
+                do_replace_call_with_call_to_specialized_function(module, inst, call_func, args)?;
             }
 
             return Ok(PreservedAnalyses::None);

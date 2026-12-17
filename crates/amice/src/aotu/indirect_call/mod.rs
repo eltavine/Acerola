@@ -156,16 +156,14 @@ impl AmicePass for IndirectCall {
             feature = "llvm16-0",
             feature = "llvm15-0",
         ))]
-        if let Err(e) = do_handle(
+        do_handle(
             self,
             module,
             &likely_functions,
             global_fun_table,
             &call_instructions,
             xor_key_global,
-        ) {
-            error!("failed to handle: {e}");
-        }
+        )?;
 
         #[cfg(not(any(
             feature = "llvm21-1",
@@ -178,13 +176,7 @@ impl AmicePass for IndirectCall {
             feature = "llvm16-0",
             feature = "llvm15-0",
         )))]
-        error!("LLVM version is not supported");
-
-        for f in functions {
-            if f.verify_function_bool() {
-                warn!("function {:?} is not verified", f.get_name());
-            }
-        }
+        anyhow::bail!("LLVM version is not supported");
 
         Ok(PreservedAnalyses::None)
     }
@@ -263,7 +255,7 @@ fn do_handle<'a>(
         let index_value = if xor_key_global.is_some() {
             let xor_key_value = builder.build_load2(i32_type, xor_key_global.unwrap().as_pointer_value(), "")?;
             if let Some(load_inst) = xor_key_value.as_instruction_value() {
-                let _ = load_inst.set_volatile(true);
+                load_inst.set_volatile(true)?;
             }
             builder.build_xor(index_value, xor_key_value.into_int_value(), "")?
         } else {

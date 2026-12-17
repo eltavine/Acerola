@@ -209,6 +209,7 @@ extern "C" {
         cb_sys: extern "C" fn(*const c_void, *const u8, usize, *mut c_void) -> bool,
     );
 
+    pub(crate) fn amiceClearModuleAnalyses(manager: *mut c_void, module: *mut c_void);
     pub(crate) fn modulePassManagerAddPass(
         manager: *mut c_void,
         pass: *mut c_void,

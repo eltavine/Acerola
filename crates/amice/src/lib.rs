@@ -1,6 +1,7 @@
 pub(crate) mod aotu;
 pub(crate) mod config;
 pub(crate) mod pass_registry;
+mod validation;
 
 use crate::config::CONFIG;
 use crate::pass_registry::AmicePassFlag;

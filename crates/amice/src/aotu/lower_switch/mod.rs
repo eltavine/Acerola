@@ -33,14 +33,7 @@ impl AmicePass for LowerSwitch {
                 continue;
             }
 
-            if let Err(e) = do_lower_switch(module, function, cfg.append_dummy_code) {
-                error!("Failed to lower switch in function {:?}: {}", function.get_name(), e);
-            }
-
-            executed = true;
-            if function.verify_function_bool() {
-                warn!("function {:?} is not verified", function.get_name());
-            }
+            executed |= do_lower_switch(module, function, cfg.append_dummy_code)?;
         }
 
         if !executed {
@@ -51,7 +44,7 @@ impl AmicePass for LowerSwitch {
     }
 }
 
-fn do_lower_switch(module: &mut Module<'_>, function: FunctionValue, append_dummy_code: bool) -> anyhow::Result<()> {
+fn do_lower_switch(module: &mut Module<'_>, function: FunctionValue, append_dummy_code: bool) -> anyhow::Result<bool> {
     let switch_inst_list = function
         .get_basic_blocks()
         .into_iter()
@@ -61,14 +54,14 @@ fn do_lower_switch(module: &mut Module<'_>, function: FunctionValue, append_dumm
         .collect::<Vec<_>>();
 
     if switch_inst_list.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
 
     for inst in switch_inst_list {
         demote_switch_to_if(module, function, inst, append_dummy_code)?;
     }
 
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn demote_switch_to_if(

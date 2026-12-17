@@ -39,18 +39,7 @@ impl AmicePass for SplitBasicBlock {
                 continue;
             }
 
-            if let Err(e) = do_split(module, function, cfg.num) {
-                error!(
-                    "Failed to split basic blocks in function {:?}: {}",
-                    function.get_name(),
-                    e
-                );
-            }
-
-            has_executed = true;
-            if function.verify_function_bool() {
-                warn!("function {:?} is not verified", function.get_name());
-            }
+            has_executed |= do_split(function, cfg.num)?;
         }
 
         if !has_executed {
@@ -61,7 +50,8 @@ impl AmicePass for SplitBasicBlock {
     }
 }
 
-fn do_split(_module: &mut Module<'_>, function: FunctionValue, split_num: u32) -> anyhow::Result<()> {
+fn do_split(function: FunctionValue, split_num: u32) -> anyhow::Result<bool> {
+    let mut changed = false;
     let Some(entry) = function.get_entry_block() else {
         return Err(anyhow!("Function {:?} has no entry block", function.get_name()));
     };
@@ -128,10 +118,10 @@ fn do_split(_module: &mut Module<'_>, function: FunctionValue, split_num: u32) -
 
                 let split_name = format!(".split_{}", i);
                 if let Some(new_block) = to_split.split_basic_block(curr_inst, &split_name, false) {
+                    changed = true;
                     to_split = new_block;
                 } else {
-                    error!("Failed to split basic block at point {}", split_point);
-                    break;
+                    anyhow::bail!("Failed to split basic block at point {split_point}");
                 }
             } else {
                 break;
@@ -143,7 +133,7 @@ fn do_split(_module: &mut Module<'_>, function: FunctionValue, split_num: u32) -
         }
     }
 
-    Ok(())
+    Ok(changed)
 }
 
 fn shuffle(vec: &mut [u32]) {

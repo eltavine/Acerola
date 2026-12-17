@@ -57,10 +57,7 @@ impl FlattenAlgo for FlattenDominator {
         }
 
         for _ in 0..cfg.loop_count {
-            if let Err(err) = do_handle(module, function, update_key_fn, cfg.fix_stack) {
-                warn!("(flatten-enhanced) function {:?} failed: {}", function.get_name(), err);
-                return Ok(());
-            }
+            do_handle(module, function, update_key_fn, cfg.fix_stack)?;
 
             if cfg.skip_big_function && function.count_basic_blocks() > 4096 {
                 break;

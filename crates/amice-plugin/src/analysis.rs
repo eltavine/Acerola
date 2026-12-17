@@ -147,6 +147,14 @@ pub struct ModuleAnalysisManager {
 }
 
 impl ModuleAnalysisManager {
+    /// Discard cached results before replacing the module's IR objects.
+    ///
+    /// # Safety
+    /// The manager must own this module's analyses and no cached result may be borrowed.
+    pub unsafe fn clear_before_replacement(&self, module: &Module<'_>) {
+        unsafe { crate::amiceClearModuleAnalyses(self.inner, module.as_mut_ptr().cast()) }
+    }
+
     #[doc(hidden)]
     pub unsafe fn from_raw(inner: *mut c_void, from_analysis_id: Option<crate::AnalysisKey>) -> Self {
         Self {

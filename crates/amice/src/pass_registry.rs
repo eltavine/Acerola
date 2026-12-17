@@ -20,6 +20,9 @@ pub trait AmicePassMetadata {
 }
 
 pub trait AmicePass {
+    /// Global defaults alone cannot activate annotation-only passes.
+    const ANNOTATION_ONLY: bool = false;
+
     #[allow(unused_variables)]
     fn init(&mut self, cfg: &Config, flag: AmicePassFlag);
 
