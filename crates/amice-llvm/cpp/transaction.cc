@@ -193,7 +193,9 @@ void amice_module_commit_candidate(llvm::Module &dst, llvm::Module &src) {
         ifunc.dropAllReferences();
     while (!dst.global_empty())
         dst.global_begin()->eraseFromParent();
-    dst.getFunctionList().clear();
+    // Windows LLVM 18/19 do not export the list removal hook used by clear().
+    while (!dst.empty())
+        dst.begin()->eraseFromParent();
     while (!dst.alias_empty())
         dst.alias_begin()->eraseFromParent();
     while (!dst.ifunc_empty())
